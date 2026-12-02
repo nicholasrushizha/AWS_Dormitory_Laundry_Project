@@ -1,0 +1,1074 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+// Ortam Değişkenleri ve Firebase Yapılandırması
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'yurt-camasirhane-v1';
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+// Sabit Kullanım Ücreti (Kurutma dahil hep 20 TL)
+const FIXED_FEE = 20;
+const STORAGE_KEY = 'yurt_camasirhane_saved_state_v1';
+
+// Varsayılan Makine Listesi (Başlangıçta tüm makineler BOŞ)
+const DEFAULT_MACHINES = [
+    { id: 'washer-1', type: 'washer', number: 1, name: 'Çamaşır Makinesi 1', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 45 },
+    { id: 'washer-2', type: 'washer', number: 2, name: 'Çamaşır Makinesi 2', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 45 },
+    { id: 'washer-3', type: 'washer', number: 3, name: 'Çamaşır Makinesi 3', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 45 },
+    { id: 'washer-4', type: 'washer', number: 4, name: 'Çamaşır Makinesi 4', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 45 },
+    { id: 'dryer-1', type: 'dryer', number: 1, name: 'Kurutma Makinesi 1', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 60 },
+    { id: 'dryer-2', type: 'dryer', number: 2, name: 'Kurutma Makinesi 2', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 60 },
+    { id: 'dryer-3', type: 'dryer', number: 3, name: 'Kurutma Makinesi 3', status: 'free', ownerName: '', paymentStatus: 'paid', fee: FIXED_FEE, startedAt: null, endTime: null, durationMins: 60 }
+];
+
+// Uygulama Durumu (State)
+let db = null;
+let auth = null;
+let currentUser = null;
+let machines = [...DEFAULT_MACHINES];
+let unpaidRecords = []; // Makinesi boşaltılmış ama borcu devam edenler
+let isAdmin = false;
+let adminPin = '2026';
+let useFirestore = false;
+
+// Tarayıcı hafızasından (localStorage) kayıtlı verileri yükle
+function loadSavedLocalData() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.machines) && parsed.machines.length > 0) {
+            machines = parsed.machines;
+        }
+        if (Array.isArray(parsed.unpaidRecords)) {
+            unpaidRecords = parsed.unpaidRecords;
+        }
+        if (parsed.adminPin) {
+            adminPin = String(parsed.adminPin);
+        }
+    } catch (err) {
+        console.error("Yerel kayıt okunamadı:", err);
+    }
+}
+
+// Mevcut tüm verileri kalıcı olarak kaydet
+function persistLocalState() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            machines,
+            unpaidRecords,
+            adminPin,
+            savedAt: Date.now()
+        }));
+    } catch (err) {
+        console.error("Yerel kayıt yazılamadı:", err);
+    }
+}
+
+// Yönetici "Kaydet" butonuna bastığında tüm verileri kalıcı kaydet
+window.saveAllDataNow = async function() {
+    persistLocalState();
+    if (useFirestore && currentUser && db) {
+        try {
+            for (const m of machines) {
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'machines', m.id), m);
+            }
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig'), { pin: adminPin }, { merge: true });
+            showToast("Tüm veriler kalıcı olarak kaydedildi.");
+        } catch (err) {
+            console.error("Bulut kayıt hatası:", err);
+            showToast("Veriler cihaz hafızasına kaydedildi.");
+        }
+    } else {
+        showToast("Tüm veriler kalıcı olarak kaydedildi.");
+    }
+};
+
+// Toast Bildirim Fonksiyonu (alert() yerine)
+window.showToast = function(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const bgColor = type === 'success' ? 'bg-slate-900 text-white' : type === 'error' ? 'bg-rose-600 text-white' : 'bg-indigo-600 text-white';
+    toast.className = `${bgColor} px-4 py-3 rounded-2xl shadow-lg text-xs sm:text-sm font-medium flex items-center gap-2.5 transform transition-all duration-300 translate-y-2 opacity-0`;
+    toast.innerHTML = `
+        <span class="w-2 h-2 rounded-full ${type === 'error' ? 'bg-white' : 'bg-emerald-400'}"></span>
+        <span>${message}</span>
+    `;
+    container.appendChild(toast);
+    requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+    });
+    setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+    }, 3000);
+};
+
+// Canlı Saat Güncelleme
+function updateClock() {
+    const now = new Date();
+    const clockEl = document.getElementById('live-clock');
+    if (clockEl) {
+        clockEl.textContent = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// Geri Sayım ve Kartları Periyodik Güncelleme
+setInterval(() => {
+    renderMachines();
+}, 15000);
+
+// Firebase Başlatma ve Yetkilendirme (RULE 1, 2, 3 uyumlu)
+async function initApp() {
+    loadSavedLocalData();
+    renderAdminButtons();
+    renderMachines();
+    renderUnpaidList();
+
+    if (!firebaseConfig) {
+        setConnectionStatus(false, 'Yerel Kayıt Aktif');
+        return;
+    }
+
+    try {
+        const app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+
+        // RULE 3: Önce kimlik doğrulaması yap ve bekle
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+            await signInAnonymously(auth);
+        }
+
+        onAuthStateChanged(auth, async (user) => {
+            currentUser = user;
+            if (!user) return;
+
+            useFirestore = true;
+            setConnectionStatus(true, 'Canlı Bağlantı Aktif');
+            await ensureInitialData();
+            subscribeToRealtimeUpdates();
+        });
+
+    } catch (error) {
+        console.error("Firebase başlatma hatası:", error);
+        setConnectionStatus(false, 'Çevrimdışı Mod');
+        renderAdminButtons();
+        renderMachines();
+    }
+}
+
+function setConnectionStatus(isOnline, text) {
+    const dot = document.getElementById('connection-dot');
+    const label = document.getElementById('connection-text');
+    if (dot && label) {
+        dot.className = `w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`;
+        label.textContent = text;
+    }
+}
+
+// İlk kurulumda veritabanı boşsa varsayılan makineleri oluştur
+async function ensureInitialData() {
+    if (!currentUser || !db) return;
+    try {
+        // RULE 1: Katı yol yapısı (/artifacts/{appId}/public/data/{collectionName})
+        const machinesCol = collection(db, 'artifacts', appId, 'public', 'data', 'machines');
+        const snapshot = await getDocs(machinesCol);
+
+        if (snapshot.empty) {
+            for (const m of DEFAULT_MACHINES) {
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'machines', m.id), m);
+            }
+        }
+
+        const configDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
+        const configSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'settings'));
+        if (configSnap.empty) {
+            await setDoc(configDocRef, { pin: '2026' });
+        }
+    } catch (err) {
+        console.error("Başlangıç verisi oluşturulurken hata:", err);
+    }
+}
+
+// Gerçek Zamanlı Dinleyiciler (onSnapshot + hata callback)
+function subscribeToRealtimeUpdates() {
+    if (!currentUser || !db) return;
+
+    // Makineleri dinle (RULE 2: orderBy veya limit kullanmadan tüm koleksiyonu çek, JS içinde sırala)
+    const machinesCol = collection(db, 'artifacts', appId, 'public', 'data', 'machines');
+    onSnapshot(machinesCol, (snapshot) => {
+        const fetched = [];
+        snapshot.forEach((docSnap) => {
+            fetched.push(docSnap.data());
+        });
+
+        if (fetched.length > 0) {
+            fetched.sort((a, b) => a.number - b.number);
+            machines = fetched;
+        }
+        renderAdminButtons();
+        renderMachines();
+        renderUnpaidList();
+    }, (error) => {
+        console.error("Makine verisi dinleme hatası:", error);
+        showToast("Veri senkronizasyonunda gecikme yaşandı.", "error");
+    });
+
+    // Ödeme yapmayanlar (borç) koleksiyonunu dinle
+    const unpaidCol = collection(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords');
+    onSnapshot(unpaidCol, (snapshot) => {
+        const fetchedDebts = [];
+        snapshot.forEach((docSnap) => {
+            fetchedDebts.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        fetchedDebts.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        unpaidRecords = fetchedDebts;
+        renderUnpaidList();
+    }, (error) => {
+        console.error("Borç listesi dinleme hatası:", error);
+    });
+
+    // Yönetici PIN ve Ücret ayarını dinle
+    const configRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
+    onSnapshot(configRef, (docSnap) => {
+        if (docSnap.exists()) {
+            const data = docSnap.data();
+            if (data.pin) adminPin = data.pin;
+        }
+    }, (error) => {
+        console.error("Ayar dinleme hatası:", error);
+    });
+}
+
+// Ödeme Durumu Seçimi (Modal içi)
+window.selectPaymentStatus = function(status) {
+    document.getElementById('occupy-payment-status').value = status;
+    const paidBtn = document.getElementById('pay-btn-paid');
+    const unpaidBtn = document.getElementById('pay-btn-unpaid');
+
+    if (status === 'paid') {
+        paidBtn.className = 'py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-emerald-600 text-white border-emerald-600 shadow-sm';
+        unpaidBtn.className = 'py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+    } else {
+        unpaidBtn.className = 'py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-rose-600 text-white border-rose-600 shadow-sm';
+        paidBtn.className = 'py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+    }
+};
+
+// Makine Durumu Güncelleme İşlemleri
+window.openOccupyModal = function(machineId, mode = 'create', preselectedDuration = null) {
+    if (!isAdmin) return;
+    const machine = machines.find(m => m.id === machineId);
+    if (!machine) return;
+
+    const modal = document.getElementById('occupy-modal');
+    const titleEl = document.getElementById('occupy-modal-title');
+    const subtitleEl = document.getElementById('occupy-modal-subtitle');
+    const idInput = document.getElementById('occupy-machine-id');
+    const modeInput = document.getElementById('occupy-mode');
+    const ownerInput = document.getElementById('occupy-owner-input');
+    const durationSection = document.getElementById('occupy-duration-section');
+    const durationValInput = document.getElementById('occupy-duration-value');
+    const submitBtn = document.getElementById('occupy-submit-btn');
+
+    idInput.value = machine.id;
+    modeInput.value = mode;
+    subtitleEl.textContent = machine.name;
+
+    if (mode === 'edit') {
+        titleEl.textContent = 'Bilgileri ve Ödemeyi Düzenle';
+        ownerInput.value = machine.ownerName || '';
+        selectPaymentStatus(machine.paymentStatus || 'paid');
+        durationSection.classList.add('hidden');
+        submitBtn.textContent = 'Değişiklikleri Kaydet';
+        submitBtn.className = 'flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition';
+    } else {
+        titleEl.textContent = 'Makineyi Dolu İşaretle';
+        ownerInput.value = '';
+        selectPaymentStatus('paid');
+        durationSection.classList.remove('hidden');
+        submitBtn.textContent = 'Dolu İşaretle';
+        submitBtn.className = 'flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-rose-600 hover:bg-rose-700 shadow-md shadow-rose-200 transition';
+
+        const defaultDur = preselectedDuration || (machine.type === 'washer' ? 45 : 60);
+        durationValInput.value = defaultDur;
+        renderDurationOptions(defaultDur);
+    }
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => ownerInput.focus(), 100);
+};
+
+window.closeOccupyModal = function() {
+    const modal = document.getElementById('occupy-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+};
+
+window.selectDurationOption = function(mins) {
+    document.getElementById('occupy-duration-value').value = mins;
+    renderDurationOptions(mins);
+};
+
+function renderDurationOptions(selectedMins) {
+    const options = [30, 45, 60, 90];
+    const grid = document.getElementById('duration-options-grid');
+    grid.innerHTML = options.map(mins => {
+        const isSelected = Number(selectedMins) === mins;
+        const btnClass = isSelected
+            ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+        return `
+            <button type="button" onclick="selectDurationOption(${mins})" class="py-2.5 px-2 rounded-xl border text-xs font-bold transition ${btnClass}">
+                ${mins} dk
+            </button>
+        `;
+    }).join('');
+}
+
+window.handleOccupySubmit = async function(e) {
+    e.preventDefault();
+    if (!isAdmin) return;
+
+    const machineId = document.getElementById('occupy-machine-id').value;
+    const mode = document.getElementById('occupy-mode').value;
+    const ownerName = document.getElementById('occupy-owner-input').value.trim();
+    const paymentStatus = document.getElementById('occupy-payment-status').value || 'paid';
+    const durationMins = Number(document.getElementById('occupy-duration-value').value) || 45;
+
+    if (!ownerName) return;
+
+    closeOccupyModal();
+
+    if (mode === 'edit') {
+        await updateOccupantDetails(machineId, ownerName, paymentStatus, FIXED_FEE);
+    } else {
+        await markAsOccupied(machineId, durationMins, ownerName, paymentStatus, FIXED_FEE);
+    }
+};
+
+window.updateOccupantDetails = async function(machineId, ownerName, paymentStatus, fee) {
+    if (!isAdmin) return;
+    const updatedFields = {
+        ownerName: ownerName,
+        paymentStatus: paymentStatus,
+        fee: fee
+    };
+
+    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
+    persistLocalState();
+    renderMachines();
+    renderUnpaidList();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
+            await updateDoc(docRef, updatedFields);
+            showToast("Kayıt ve ödeme bilgisi güncellendi.");
+        } catch (err) {
+            console.error("Bilgi güncelleme hatası:", err);
+            showToast("Bilgi güncellenemedi!", "error");
+        }
+    } else {
+        showToast("Kayıt ve ödeme bilgisi güncellendi.");
+    }
+};
+
+// Çalışan makinede ödemeyi hızlıca "Ödendi" yap
+window.markActiveMachinePaid = async function(machineId) {
+    if (!isAdmin) return;
+    const updatedFields = { paymentStatus: 'paid' };
+    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
+    persistLocalState();
+    renderMachines();
+    renderUnpaidList();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
+            await updateDoc(docRef, updatedFields);
+            showToast("Ödeme alındı olarak işaretlendi.");
+        } catch (err) {
+            console.error("Ödeme güncelleme hatası:", err);
+            showToast("Güncelleme başarısız!", "error");
+        }
+    } else {
+        showToast("Ödeme alındı olarak işaretlendi.");
+    }
+};
+
+window.markAsOccupied = async function(machineId, durationMins, ownerName = 'Belirtilmedi', paymentStatus = 'paid', fee = FIXED_FEE) {
+    if (!isAdmin) return;
+    const now = Date.now();
+    const endTime = now + durationMins * 60000;
+
+    const updatedFields = {
+        status: 'occupied',
+        ownerName: ownerName,
+        paymentStatus: paymentStatus,
+        fee: FIXED_FEE,
+        startedAt: now,
+        endTime: endTime,
+        durationMins: durationMins
+    };
+
+    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
+    persistLocalState();
+    renderMachines();
+    renderUnpaidList();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
+            await updateDoc(docRef, updatedFields);
+            showToast(`${ownerName} adına ${durationMins} dk DOLU işaretlendi.`);
+        } catch (err) {
+            console.error("Güncelleme hatası:", err);
+            showToast("Güncelleme kaydedilemedi!", "error");
+        }
+    } else {
+        showToast(`${ownerName} adına ${durationMins} dk DOLU işaretlendi.`);
+    }
+};
+
+window.markAsFree = async function(machineId) {
+    if (!isAdmin) return;
+    const targetMachine = machines.find(m => m.id === machineId);
+
+    // Eğer makine boşaltılırken ödemesi "Ödenmedi" ise borç listesine kalıcı aktar
+    if (targetMachine && targetMachine.status === 'occupied' && targetMachine.paymentStatus === 'unpaid') {
+        const debtId = 'debt-' + Date.now();
+        const debtRecord = {
+            id: debtId,
+            ownerName: targetMachine.ownerName || 'Belirtilmedi',
+            machineName: targetMachine.name,
+            fee: FIXED_FEE,
+            usedAt: targetMachine.startedAt || Date.now(),
+            createdAt: Date.now()
+        };
+
+        unpaidRecords = [debtRecord, ...unpaidRecords];
+        persistLocalState();
+        if (useFirestore && currentUser && db) {
+            try {
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId), debtRecord);
+            } catch (err) {
+                console.error("Borç kaydı oluşturma hatası:", err);
+            }
+        }
+        showToast(`${debtRecord.ownerName} ödeme yapmadığı için borç listesine aktarıldı.`, "info");
+    } else {
+        showToast("Makine BOŞ (Müsait) durumuna getirildi.");
+    }
+
+    const updatedFields = {
+        status: 'free',
+        ownerName: '',
+        paymentStatus: 'paid',
+        startedAt: null,
+        endTime: null
+    };
+
+    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
+    persistLocalState();
+    renderMachines();
+    renderUnpaidList();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
+            await updateDoc(docRef, updatedFields);
+        } catch (err) {
+            console.error("Güncelleme hatası:", err);
+            showToast("Güncelleme kaydedilemedi!", "error");
+        }
+    }
+};
+// Zaman ve Tarih Formatlama Yardımcıları
+function formatTime(timestamp) {
+    if (!timestamp) return '--:--';
+    return new Date(timestamp).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatDateTime(timestamp) {
+    if (!timestamp) return '--.--.---- --:--';
+    const d = new Date(timestamp);
+    const dateStr = d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const timeStr = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    return `${dateStr} ${timeStr}`;
+}
+
+function escapeHTML(str) {
+    if (!str) return '';
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function getRemainingInfo(endTime) {
+    if (!endTime) return { text: 'Devam ediyor', isOverdue: false, percent: 50 };
+    const diffMs = endTime - Date.now();
+    const diffMins = Math.ceil(diffMs / 60000);
+
+    if (diffMins <= 0) {
+        return { text: 'Süre doldu (Boşaltma bekleniyor)', isOverdue: true, percent: 100 };
+    }
+    return { text: `Yaklaşık ${diffMins} dk kaldı`, isOverdue: false, percent: 65 };
+}
+
+// Ödeme Yapmayanlar (Borç Listesi) Render Fonksiyonu
+function renderUnpaidList() {
+    const container = document.getElementById('unpaid-list-container');
+    const badge = document.getElementById('unpaid-total-badge');
+    const addBtn = document.getElementById('add-manual-debt-btn');
+
+    if (addBtn) {
+        if (isAdmin) {
+            addBtn.classList.remove('hidden');
+            addBtn.classList.add('inline-flex');
+        } else {
+            addBtn.classList.add('hidden');
+            addBtn.classList.remove('inline-flex');
+        }
+    }
+
+    // Şu an makinede çalışan ve "Ödenmedi" olanlar + geçmişten devreden borçlular
+    const activeUnpaid = machines
+        .filter(m => m.status === 'occupied' && m.paymentStatus === 'unpaid')
+        .map(m => ({
+            id: m.id,
+            isActiveMachine: true,
+            ownerName: m.ownerName || 'Belirtilmedi',
+            machineName: `${m.name} (Şu an çalışıyor)`,
+            fee: m.fee || 0,
+            usedAt: m.startedAt || Date.now()
+        }));
+
+    const pastUnpaid = unpaidRecords.map(r => ({
+        id: r.id,
+        isActiveMachine: false,
+        ownerName: r.ownerName || 'Belirtilmedi',
+        machineName: r.machineName || 'Makine Kullanımı',
+        fee: r.fee || 0,
+        usedAt: r.usedAt || r.createdAt || Date.now()
+    }));
+
+    const allUnpaid = [...activeUnpaid, ...pastUnpaid];
+    const totalAmount = allUnpaid.reduce((sum, item) => sum + (Number(item.fee) || 0), 0);
+
+    if (badge) {
+        badge.textContent = `${allUnpaid.length} Kişi • ₺${totalAmount}`;
+    }
+
+    if (!container) return;
+
+    if (allUnpaid.length === 0) {
+        container.innerHTML = `
+            <div class="p-8 text-center">
+                <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-2.5">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </div>
+                <p class="text-sm font-bold text-slate-800">Ödeme yapmayan kimse bulunmuyor</p>
+                <p class="text-xs text-slate-500 mt-0.5">Tüm kullanımların ödemesi alınmış durumda.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = allUnpaid.map(item => {
+        const safeName = escapeHTML(item.ownerName);
+        const safeMachine = escapeHTML(item.machineName);
+        const dateText = formatDateTime(item.usedAt);
+
+        const actionBtnHTML = isAdmin ? `
+            <button onclick="${item.isActiveMachine ? `markActiveMachinePaid('${item.id}')` : `resolveDebtRecord('${item.id}')`}"
+                class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center gap-1">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+                <span>Ödeme Alındı</span>
+            </button>
+        ` : '';
+
+        return `
+            <div class="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition">
+                <div class="flex items-start sm:items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 font-extrabold text-sm flex items-center justify-center shrink-0">
+                        ₺${item.fee}
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <p class="text-sm font-extrabold text-slate-900 truncate">${safeName}</p>
+                            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${item.isActiveMachine ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">
+                                ${item.isActiveMachine ? 'Makinede • Ödenmedi' : 'Ödenmedi'}
+                            </span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
+                            <span class="font-medium text-slate-700">${safeMachine}</span>
+                            <span>•</span>
+                            <span class="flex items-center gap-1">
+                                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                                    <line x1="16" y1="2" x2="16" y2="6" />
+                                    <line x1="8" y1="2" x2="8" y2="6" />
+                                    <line x1="3" y1="10" x2="21" y2="10" />
+                                </svg>
+                                ${dateText}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center justify-end gap-2">
+                    ${actionBtnHTML}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// Geçmiş Borç Kaydını Kapatma (Silme)
+window.resolveDebtRecord = async function(debtId) {
+    if (!isAdmin) return;
+    unpaidRecords = unpaidRecords.filter(r => r.id !== debtId);
+    persistLocalState();
+    renderUnpaidList();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId));
+            showToast("Borç ödendi olarak işaretlendi ve listeden kaldırıldı.");
+        } catch (err) {
+            console.error("Borç silme hatası:", err);
+            showToast("Kayıt güncellenirken hata oluştu!", "error");
+        }
+    } else {
+        showToast("Borç ödendi olarak işaretlendi ve listeden kaldırıldı.");
+    }
+};
+
+window.addExtraTime = async function(machineId, extraMins = 15) {
+    if (!isAdmin) return;
+    const target = machines.find(m => m.id === machineId);
+    if (!target || target.status !== 'occupied') return;
+
+    const baseEnd = target.endTime && target.endTime > Date.now() ? target.endTime : Date.now();
+    const newEndTime = baseEnd + extraMins * 60000;
+    const newDuration = (target.durationMins || 45) + extraMins;
+
+    const updatedFields = {
+        endTime: newEndTime,
+        durationMins: newDuration
+    };
+
+    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
+    persistLocalState();
+    renderMachines();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
+            await updateDoc(docRef, updatedFields);
+            showToast(`Süreye +${extraMins} dakika eklendi.`);
+        } catch (err) {
+            console.error("Süre ekleme hatası:", err);
+            showToast("Süre eklenemedi!", "error");
+        }
+    } else {
+        showToast(`Süreye +${extraMins} dakika eklendi.`);
+    }
+};
+
+// Makine Kartlarını Ekrana Çizme
+function renderMachines() {
+    const washers = machines.filter(m => m.type === 'washer').sort((a, b) => a.number - b.number);
+    const dryers = machines.filter(m => m.type === 'dryer').sort((a, b) => a.number - b.number);
+
+    // Özet sayaçları güncelle
+    const freeWashers = washers.filter(m => m.status === 'free').length;
+    const freeDryers = dryers.filter(m => m.status === 'free').length;
+    document.getElementById('washer-free-count').textContent = freeWashers;
+    document.getElementById('dryer-free-count').textContent = freeDryers;
+
+    const washersGrid = document.getElementById('washers-grid');
+    const dryersGrid = document.getElementById('dryers-grid');
+
+    washersGrid.innerHTML = washers.map(m => createMachineCardHTML(m)).join('');
+    dryersGrid.innerHTML = dryers.map(m => createMachineCardHTML(m)).join('');
+}
+
+function createMachineCardHTML(machine) {
+    const isFree = machine.status === 'free';
+    const isWasher = machine.type === 'washer';
+    const remaining = !isFree ? getRemainingInfo(machine.endTime) : null;
+
+    // Duruma göre renk paleti
+    const cardBorder = isFree
+        ? 'border-emerald-200 hover:border-emerald-300 bg-white'
+        : remaining.isOverdue
+            ? 'border-amber-300 bg-amber-50/30'
+            : 'border-rose-200 bg-rose-50/20';
+
+    const badgeClass = isFree
+        ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+        : 'bg-rose-100 text-rose-700 border-rose-200';
+
+    const iconBg = isFree
+        ? 'bg-emerald-50 text-emerald-600'
+        : 'bg-rose-50 text-rose-600';
+
+    // İkon SVG (Çalışırken tambur döner)
+    const machineSvg = isWasher
+        ? `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <rect x="3" y="2" width="18" height="20" rx="3" />
+            <path d="M7 6h.01M10 6h.01" stroke-linecap="round" stroke-width="2.5" />
+            <circle cx="12" cy="13.5" r="5" />
+            <path class="${!isFree ? 'drum-spin' : ''}" d="M9.5 13.5c1-1.5 4-1.5 5 0" stroke-linecap="round" />
+           </svg>`
+        : `<svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <rect x="3" y="2" width="18" height="20" rx="3" />
+            <path d="M7 6h.01M10 6h.01M15 6h2" stroke-linecap="round" stroke-width="2" />
+            <circle cx="12" cy="13.5" r="5" />
+            <g class="${!isFree ? 'drum-spin' : ''}">
+                <path d="M12 10.5v6M9.4 12l5.2 3M14.6 12l-5.2 3" stroke-linecap="round" />
+            </g>
+           </svg>`;
+
+    // Yönetici Kontrol Paneli (Sadece isAdmin === true iken görünür)
+    let adminControlsHTML = '';
+    if (isAdmin) {
+        if (isFree) {
+            const defaultDur = isWasher ? 45 : 60;
+            const altDur1 = isWasher ? 30 : 40;
+            const altDur2 = isWasher ? 60 : 90;
+            adminControlsHTML = `
+                <div class="mt-4 pt-3.5 border-t border-slate-100 space-y-2">
+                    <button onclick="openOccupyModal('${machine.id}', 'create', ${defaultDur})" class="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-sm text-xs font-bold transition flex items-center justify-center gap-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                        </svg>
+                        İsim Gir & Dolu Yap
+                    </button>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button onclick="openOccupyModal('${machine.id}', 'create', ${altDur1})" class="py-1.5 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition">
+                            ${altDur1} dk
+                        </button>
+                        <button onclick="openOccupyModal('${machine.id}', 'create', ${defaultDur})" class="py-1.5 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition">
+                            ${defaultDur} dk
+                        </button>
+                        <button onclick="openOccupyModal('${machine.id}', 'create', ${altDur2})" class="py-1.5 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition">
+                            ${altDur2} dk
+                        </button>
+                    </div>
+                </div>
+            `;
+        } else {
+            adminControlsHTML = `
+                <div class="mt-4 pt-3.5 border-t border-rose-100 space-y-2">
+                    ${machine.paymentStatus === 'unpaid' ? `
+                        <button onclick="markActiveMachinePaid('${machine.id}')" class="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-sm text-xs font-bold transition flex items-center justify-center gap-1.5">
+                            <span>${FIXED_FEE} ₺ Ödeme Alındı İşaretle</span>
+                        </button>
+                    ` : ''}
+                    <div class="flex gap-2">
+                        <button onclick="markAsFree('${machine.id}')" class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm text-xs font-bold transition flex items-center justify-center gap-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                            Boşalt
+                        </button>
+                        <button onclick="addExtraTime('${machine.id}', 15)" class="py-2.5 px-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold transition" title="15 Dakika Uzat">
+                            +15 Dk
+                        </button>
+                    </div>
+                    <button onclick="openOccupyModal('${machine.id}', 'edit')" class="w-full py-2 px-3 rounded-xl bg-white hover:bg-indigo-50 text-indigo-600 border border-indigo-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                        </svg>
+                        İsim & Ödeme Düzenle
+                    </button>
+                </div>
+            `;
+        }
+    }
+
+    // Güvenli metin gösterimi için XSS koruması
+    const safeOwnerName = machine.ownerName
+        ? escapeHTML(machine.ownerName)
+        : 'Belirtilmedi';
+
+    const isPaid = machine.paymentStatus !== 'unpaid';
+    const paymentBadgeHTML = isPaid
+        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✓ Ödendi (${FIXED_FEE} ₺)</span>`
+        : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">! Ödenmedi (${FIXED_FEE} ₺)</span>`;
+
+    return `
+        <div class="rounded-2xl p-5 border-2 ${cardBorder} shadow-sm transition-all duration-200 flex flex-col justify-between">
+            <div>
+                <!-- Üst Satır: İkon ve Durum Rozeti -->
+                <div class="flex items-start justify-between gap-2 mb-4">
+                    <div class="w-13 h-13 p-2.5 rounded-2xl ${iconBg} flex items-center justify-center">
+                        ${machineSvg}
+                    </div>
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border ${badgeClass}">
+                        <span class="w-2 h-2 rounded-full ${isFree ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'}"></span>
+                        ${isFree ? 'BOŞ' : 'DOLU'}
+                    </span>
+                </div>
+
+                <!-- Makine Adı -->
+                <h3 class="text-base font-bold text-slate-900">${machine.name}</h3>
+
+                <!-- Durum Detayı -->
+                ${isFree ? `
+                    <p class="text-xs text-emerald-600 font-medium mt-1 flex items-center justify-between">
+                        <span>Kullanıma hazır</span>
+                        <span class="text-slate-400 font-semibold">${FIXED_FEE} ₺</span>
+                    </p>
+                ` : `
+                    <!-- Kimin Kıyafeti ve Ödeme Durumu Rozeti -->
+                    <div class="mt-2.5 bg-rose-100/70 border border-rose-200/80 rounded-xl px-3 py-2 space-y-2">
+                        <div class="flex items-center gap-2">
+                            <div class="w-6 h-6 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                </svg>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <p class="text-[10px] font-semibold text-rose-700 uppercase tracking-wider leading-none">Kimin Kıyafeti</p>
+                                <p class="text-xs sm:text-sm font-extrabold text-slate-900 truncate mt-0.5" title="${safeOwnerName}">${safeOwnerName}</p>
+                            </div>
+                        </div>
+                        <div class="pt-1.5 border-t border-rose-200/60 flex items-center justify-between">
+                            <span class="text-[10px] font-semibold text-slate-600">Ödeme:</span>
+                            ${paymentBadgeHTML}
+                        </div>
+                    </div>
+
+                    <!-- Tarih ve Zaman Bilgileri -->
+                    <div class="mt-2 space-y-1.5 bg-white/80 rounded-xl p-2.5 border border-rose-100/80">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="text-slate-500">Tarih / Başlangıç:</span>
+                            <span class="font-semibold text-slate-800">${formatDateTime(machine.startedAt)}</span>
+                        </div>
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="text-slate-500">Tahmini Bitiş:</span>
+                            <span class="font-bold text-rose-600">${formatTime(machine.endTime)}</span>
+                        </div>
+                        <div class="pt-1 border-t border-slate-100 text-[11px] font-semibold ${remaining.isOverdue ? 'text-amber-600' : 'text-slate-600'} flex items-center gap-1">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <circle cx="12" cy="12" r="10" />
+                                <path stroke-linecap="round" d="M12 6v6l4 2" />
+                            </svg>
+                            <span>${remaining.text}</span>
+                        </div>
+                    </div>
+                `}
+            </div>
+
+            ${adminControlsHTML}
+        </div>
+    `;
+}
+
+// Yönetici Butonlarını Güncelleme
+function renderAdminButtons() {
+    const desktopContainer = document.getElementById('desktop-admin-btn-container');
+    const mobileContainer = document.getElementById('mobile-admin-btn-container');
+    const adminBanner = document.getElementById('admin-banner');
+    const studentInfo = document.getElementById('student-info-bar');
+    const footerLabel = document.getElementById('footer-admin-label');
+
+    if (isAdmin) {
+        adminBanner.classList.remove('hidden');
+        studentInfo.classList.add('hidden');
+        if (footerLabel) footerLabel.textContent = 'Yönetici Modu Aktif';
+
+        const logoutBtnHTML = `
+            <button onclick="logoutAdmin()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                <span>Çıkış</span>
+            </button>
+        `;
+        if (desktopContainer) desktopContainer.innerHTML = logoutBtnHTML;
+        if (mobileContainer) mobileContainer.innerHTML = logoutBtnHTML;
+    } else {
+        adminBanner.classList.add('hidden');
+        studentInfo.classList.remove('hidden');
+        if (footerLabel) footerLabel.textContent = 'Yönetici Girişi';
+
+        const loginBtnHTML = `
+            <button onclick="openAdminModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 text-white hover:bg-slate-800 shadow-sm transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span>Yönetici</span>
+            </button>
+        `;
+        if (desktopContainer) desktopContainer.innerHTML = loginBtnHTML;
+        if (mobileContainer) mobileContainer.innerHTML = loginBtnHTML;
+    }
+}
+
+// Güncel HTML dosyasını indir (CSS ve JavaScript dosyaları proje klasöründe kalmalıdır).
+window.downloadStandaloneSite = function() {
+    try {
+        const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'index.html';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast("index.html indirildi. CSS ve JS klasörlerini de aynı proje klasöründe tutun.", "info");
+    } catch (err) {
+        console.error("İndirme hatası:", err);
+        showToast("HTML dosyası indirilemedi.", "error");
+    }
+};
+
+// Modal Kontrolleri
+window.openAdminModal = function() {
+    if (isAdmin) return;
+    const modal = document.getElementById('admin-modal');
+    const input = document.getElementById('pin-input');
+    const errorEl = document.getElementById('pin-error');
+    errorEl.classList.add('hidden');
+    input.value = '';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => input.focus(), 100);
+};
+
+window.closeAdminModal = function() {
+    const modal = document.getElementById('admin-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+};
+
+window.handleAdminLogin = function(e) {
+    e.preventDefault();
+    const input = document.getElementById('pin-input');
+    const errorEl = document.getElementById('pin-error');
+
+    if (input.value.trim() === adminPin) {
+        isAdmin = true;
+        closeAdminModal();
+        renderAdminButtons();
+        renderMachines();
+        renderUnpaidList();
+        showToast("Yönetici moduna giriş yapıldı.", "info");
+    } else {
+        errorEl.classList.remove('hidden');
+        input.value = '';
+        input.focus();
+    }
+};
+
+window.logoutAdmin = function() {
+    isAdmin = false;
+    renderAdminButtons();
+    renderMachines();
+    renderUnpaidList();
+    showToast("Yönetici oturumu kapatıldı.");
+};
+
+// Manuel Borç Ekleme Modalı İşlemleri
+window.openManualDebtModal = function() {
+    if (!isAdmin) return;
+    document.getElementById('manual-debt-owner').value = '';
+    document.getElementById('manual-debt-machine').value = 'Çamaşır Makinesi';
+    const modal = document.getElementById('manual-debt-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+};
+
+window.closeManualDebtModal = function() {
+    const modal = document.getElementById('manual-debt-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+};
+
+window.handleManualDebtSubmit = async function(e) {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const ownerName = document.getElementById('manual-debt-owner').value.trim();
+    const machineName = document.getElementById('manual-debt-machine').value;
+    if (!ownerName) return;
+
+    const debtId = 'debt-' + Date.now();
+    const debtRecord = {
+        id: debtId,
+        ownerName,
+        machineName,
+        fee: FIXED_FEE,
+        usedAt: Date.now(),
+        createdAt: Date.now()
+    };
+
+    unpaidRecords = [debtRecord, ...unpaidRecords];
+    persistLocalState();
+    renderUnpaidList();
+    closeManualDebtModal();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId), debtRecord);
+            showToast("Borç kaydı listeye eklendi.");
+        } catch (err) {
+            console.error("Manuel borç ekleme hatası:", err);
+            showToast("Kayıt eklenirken hata oluştu!", "error");
+        }
+    } else {
+        showToast("Borç kaydı listeye eklendi.");
+    }
+};
+
+window.openPinSettingsModal = function() {
+    const modal = document.getElementById('pin-settings-modal');
+    document.getElementById('new-pin-input').value = '';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+};
+
+window.closePinSettingsModal = function() {
+    const modal = document.getElementById('pin-settings-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+};
+
+window.handlePinChange = async function(e) {
+    e.preventDefault();
+    const newPin = document.getElementById('new-pin-input').value.trim();
+    if (newPin.length < 4) return;
+
+    adminPin = newPin;
+    persistLocalState();
+
+    if (useFirestore && currentUser && db) {
+        try {
+            const configRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
+            await setDoc(configRef, { pin: newPin }, { merge: true });
+            showToast("Yeni yönetici PIN kodu kaydedildi.");
+        } catch (err) {
+            console.error("PIN güncelleme hatası:", err);
+            showToast("PIN güncellenirken hata oluştu!", "error");
+        }
+    } else {
+        showToast("Yeni yönetici PIN kodu ayarlandı.");
+    }
+    closePinSettingsModal();
+};
+
+// Uygulamayı Başlat
+initApp();
+renderUnpaidList();

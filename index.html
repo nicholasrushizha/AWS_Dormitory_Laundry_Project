@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yurt Çamaşırhane Takip Sistemi</title>
+    <!-- Bağımsız Özel Sekme ve Ana Ekran İkonu (Favicon) -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Crect x='14' y='10' width='36' height='44' rx='6' fill='none' stroke='%23ffffff' stroke-width='4'/%3E%3Ccircle cx='32' cy='36' r='10' fill='none' stroke='%23ffffff' stroke-width='4'/%3E%3Ccircle cx='22' cy='18' r='2' fill='%23ffffff'/%3E%3Ccircle cx='28' cy='18' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
+    <!-- Tailwind CSS -->
+    <!-- Tailwind configuration must load before the CDN script. -->
+    <script src="js/tailwind.config.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- Üst Bilgi Çubuğu (Header) -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <!-- Logo ve Başlık -->
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <rect x="3" y="2" width="18" height="20" rx="3" />
+                                <circle cx="12" cy="13" r="5" />
+                                <path d="M7 6h.01M10 6h.01" stroke-linecap="round" />
+                            </svg>
+                        </div>
+                        <div>
+                            <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Yurt Çamaşırhane</h1>
+                            <div class="flex items-center gap-2 text-xs font-medium text-slate-500">
+                                <span id="connection-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                                <span id="connection-text">Bağlanıyor...</span>
+                                <span>•</span>
+                                <span id="live-clock" class="font-semibold text-slate-700">--:--:--</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Mobil Yönetici Butonu -->
+                    <div class="sm:hidden" id="mobile-admin-btn-container"></div>
+                </div>
+
+                <!-- Özet Sayaçlar ve Masaüstü Yönetici Butonu -->
+                <div class="flex items-center justify-between sm:justify-end gap-2 sm:gap-3">
+                    <div class="flex items-center gap-2 bg-slate-100/80 px-3 py-2 rounded-xl border border-slate-200/70">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                        <span class="text-xs sm:text-sm font-semibold text-slate-700">
+                            <span id="washer-free-count" class="text-emerald-600 font-extrabold">-</span>/4 Çamaşır
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-2 bg-slate-100/80 px-3 py-2 rounded-xl border border-slate-200/70">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                        <span class="text-xs sm:text-sm font-semibold text-slate-700">
+                            <span id="dryer-free-count" class="text-emerald-600 font-extrabold">-</span>/3 Kurutma
+                        </span>
+                    </div>
+                    <div class="hidden sm:block" id="desktop-admin-btn-container"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Yönetici Modu Aktif Bilgi Şeridi -->
+        <div id="admin-banner" class="hidden bg-indigo-600 text-white px-4 py-2.5 text-xs sm:text-sm font-medium">
+            <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-indigo-200 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                    </svg>
+                    <span><strong>Yönetici Modu Aktif:</strong> Sabit Ücret <strong>20 ₺</strong> • Durum ve ödeme kayıtlarını yönetebilirsiniz.</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button onclick="saveAllDataNow()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-3 py-1 rounded-lg text-xs font-extrabold transition shadow-sm">Kaydet</button>
+                    <button onclick="openPinSettingsModal()" class="underline hover:text-indigo-200 transition text-xs">PIN Değiştir</button>
+                    <button onclick="logoutAdmin()" class="bg-white/20 hover:bg-white/30 px-3 py-1 rounded-lg text-xs font-semibold transition">Çıkış Yap</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Ana İçerik -->
+    <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+        
+        <!-- Bilgilendirme Kartı (Öğrenciler için) -->
+        <div id="student-info-bar" class="bg-blue-50/80 border border-blue-100 rounded-2xl p-4 flex items-start sm:items-center justify-between gap-3">
+            <div class="flex items-start sm:items-center gap-3">
+                <div class="p-2 bg-blue-100 text-blue-600 rounded-xl shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </div>
+                <p class="text-xs sm:text-sm text-blue-900 leading-relaxed">
+                    Makinelerin doluluk durumu görevli personel tarafından anlık güncellenmektedir. <span class="font-semibold text-emerald-700">Yeşil</span> makineler kullanıma müsaittir.
+                </p>
+            </div>
+        </div>
+
+        <!-- Bölüm 1: Çamaşır Makineleri -->
+        <section>
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <rect x="3" y="2" width="18" height="20" rx="3" />
+                            <circle cx="12" cy="13" r="5" />
+                            <path d="M7 6h.01M10 6h.01" stroke-linecap="round" />
+                        </svg>
+                    </div>
+                    <h2 class="text-lg sm:text-xl font-bold text-slate-900">Çamaşır Makineleri</h2>
+                </div>
+                <span class="text-xs font-medium text-slate-500 bg-slate-200/70 px-2.5 py-1 rounded-full">4 Adet</span>
+            </div>
+
+            <!-- Çamaşır Makineleri Grid -->
+            <div id="washers-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- Yükleniyor İskeletleri -->
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+            </div>
+        </section>
+
+        <!-- Bölüm 2: Kurutma Makineleri -->
+        <section>
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <rect x="3" y="2" width="18" height="20" rx="3" />
+                            <circle cx="12" cy="13" r="5" />
+                            <path d="M12 10v6M9.5 11.5l5 3M14.5 11.5l-5 3" stroke-linecap="round" />
+                        </svg>
+                    </div>
+                    <h2 class="text-lg sm:text-xl font-bold text-slate-900">Kurutma Makineleri</h2>
+                </div>
+                <span class="text-xs font-medium text-slate-500 bg-slate-200/70 px-2.5 py-1 rounded-full">3 Adet</span>
+            </div>
+
+            <!-- Kurutma Makineleri Grid -->
+            <div id="dryers-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <!-- Yükleniyor İskeletleri -->
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+                <div class="bg-white rounded-2xl p-5 border border-slate-200 animate-pulse h-48"></div>
+            </div>
+        </section>
+
+        <!-- Bölüm 3: Ödeme Yapmayanlar (Borç Listesi) -->
+        <section class="pt-2">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="text-lg sm:text-xl font-bold text-slate-900">Ödeme Yapmayanlar (Borç Listesi)</h2>
+                        <p class="text-xs text-slate-500">Makine boşaltılsa dahi ödemesi alınmayan kişiler burada listelenir.</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span id="unpaid-total-badge" class="text-xs font-bold text-rose-700 bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-full">0 Kişi • ₺0</span>
+                    <button id="add-manual-debt-btn" onclick="openManualDebtModal()" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition shadow-sm">
+                        <span>+ Borç Ekle</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div id="unpaid-list-container" class="divide-y divide-slate-100">
+                    <!-- Ödeme yapmayanlar listesi JS ile doldurulacak -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Alt Bilgi (Footer) -->
+    <footer class="bg-white border-t border-slate-200 mt-auto">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <div class="flex flex-wrap items-center gap-3">
+                <p>© 2026 Yurt Çamaşırhane Takip Sistemi</p>
+                <button onclick="downloadStandaloneSite()" class="text-indigo-600 hover:text-indigo-800 font-semibold underline transition">
+                    Siteyi İndir (.html)
+                </button>
+            </div>
+            <button onclick="openAdminModal()" class="text-slate-600 hover:text-indigo-600 font-semibold flex items-center gap-1.5 transition py-1 px-2 rounded-lg hover:bg-slate-100">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span id="footer-admin-label">Yönetici Girişi</span>
+            </button>
+        </div>
+    </footer>
+
+    <!-- Yönetici Giriş Modalı -->
+    <div id="admin-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 transform transition-all">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-bold text-slate-900">Yönetici Girişi</h3>
+                        <p class="text-xs text-slate-500">Durum güncellemek için PIN girin</p>
+                    </div>
+                </div>
+                <button onclick="closeAdminModal()" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <form id="admin-login-form" onsubmit="handleAdminLogin(event)" class="space-y-4">
+                <div>
+                    <label for="pin-input" class="block text-xs font-semibold text-slate-700 mb-1.5">Yönetici PIN Kodu</label>
+                    <input type="password" id="pin-input" inputmode="numeric" maxlength="8" placeholder="••••" required
+                        class="w-full text-center text-2xl tracking-[0.5em] font-bold px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition">
+                    <p id="pin-error" class="text-xs text-rose-600 font-medium mt-1.5 hidden">Hatalı PIN kodu! Lütfen tekrar deneyin.</p>
+                </div>
+
+                <div class="flex gap-2.5 pt-1">
+                    <button type="button" onclick="closeAdminModal()" class="flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                        İptal
+                    </button>
+                    <button type="submit" class="flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition">
+                        Giriş Yap
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Ücret Ayarı Modalı -->
+    <div id="fee-settings-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900 mb-1">Makine Kullanım Ücretleri</h3>
+            <p class="text-xs text-slate-500 mb-4">Makine başına alınacak varsayılan tutarı belirleyin.</p>
+            <form onsubmit="handleFeeChange(event)" class="space-y-4">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Çamaşır (₺)</label>
+                        <input type="number" id="washer-fee-input" min="0" step="1" required
+                            class="w-full text-center text-lg font-bold px-3 py-2.5 rounded-2xl border border-slate-300 focus:border-indigo-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Kurutma (₺)</label>
+                        <input type="number" id="dryer-fee-input" min="0" step="1" required
+                            class="w-full text-center text-lg font-bold px-3 py-2.5 rounded-2xl border border-slate-300 focus:border-indigo-500 outline-none">
+                    </div>
+                </div>
+                <div class="flex gap-2.5 pt-1">
+                    <button type="button" onclick="closeFeeSettingsModal()" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                        Vazgeç
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 transition">
+                        Kaydet
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Manuel Borç Ekleme Modalı -->
+    <div id="manual-debt-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900 mb-1">Manuel Borç Kaydı Ekle</h3>
+            <p class="text-xs text-slate-500 mb-4">Ödeme yapmayan öğrenciyi listeye ekleyin (Sabit Ücret: 20 ₺).</p>
+            <form onsubmit="handleManualDebtSubmit(event)" class="space-y-3.5">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Ad Soyad / Oda No</label>
+                    <input type="text" id="manual-debt-owner" maxlength="40" placeholder="Örn: Ali V. - Oda 302" required
+                        class="w-full text-sm font-medium px-4 py-2.5 rounded-2xl border border-slate-300 focus:border-indigo-500 outline-none">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Makine / İşlem</label>
+                        <select id="manual-debt-machine" class="w-full text-xs font-semibold px-3 py-2.5 rounded-2xl border border-slate-300 bg-white focus:border-indigo-500 outline-none">
+                            <option value="Çamaşır Makinesi">Çamaşır Makinesi</option>
+                            <option value="Kurutma Makinesi">Kurutma Makinesi</option>
+                            <option value="Çamaşır + Kurutma">Çamaşır + Kurutma</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Sabit Tutar</label>
+                        <div class="w-full text-sm font-extrabold text-slate-800 bg-slate-100 px-3 py-2.5 rounded-2xl border border-slate-200 text-center">
+                            20 ₺
+                        </div>
+                    </div>
+                </div>
+                <div class="flex gap-2.5 pt-2">
+                    <button type="button" onclick="closeManualDebtModal()" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                        İptal
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-white bg-rose-600 hover:bg-rose-700 transition">
+                        Listeye Ekle
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- PIN Değiştirme Modalı -->
+    <div id="pin-settings-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900 mb-1">Yönetici PIN Değiştir</h3>
+            <p class="text-xs text-slate-500 mb-4">Yeni şifre tüm cihazlar için anında güncellenir.</p>
+            <form onsubmit="handlePinChange(event)" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">Yeni PIN (En az 4 hane)</label>
+                    <input type="text" id="new-pin-input" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="Örn: 4567" required
+                        class="w-full text-center text-xl tracking-widest font-bold px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none">
+                </div>
+                <div class="flex gap-2.5">
+                    <button type="button" onclick="closePinSettingsModal()" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                        Vazgeç
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 transition">
+                        Kaydet
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Kıyafet Sahibi ve Süre Belirleme / Düzenleme Modalı -->
+    <div id="occupy-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 transform transition-all">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 id="occupy-modal-title" class="text-base sm:text-lg font-bold text-slate-900">Makineyi Dolu İşaretle</h3>
+                        <p id="occupy-modal-subtitle" class="text-xs text-slate-500">Çamaşır Makinesi 1</p>
+                    </div>
+                </div>
+                <button onclick="closeOccupyModal()" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <form onsubmit="handleOccupySubmit(event)" class="space-y-4">
+                <input type="hidden" id="occupy-machine-id">
+                <input type="hidden" id="occupy-mode" value="create">
+
+                <div>
+                    <label for="occupy-owner-input" class="block text-xs font-semibold text-slate-700 mb-1.5">Kıyafet Sahibi (Ad Soyad / Oda No)</label>
+                    <input type="text" id="occupy-owner-input" maxlength="40" placeholder="Örn: Ahmet Y. - Oda 204" required
+                        class="w-full text-sm font-medium px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition">
+                </div>
+
+                <!-- Ödeme Durumu ve Tutar Seçimi -->
+                <div class="space-y-2">
+                <!-- Ödeme Durumu ve Sabit Tutar Bilgisi -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                        <label class="block text-xs font-semibold text-slate-700">Ödeme Durumu</label>
+                        <span class="text-xs font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg">
+                            Sabit Ücret: 20 ₺
+                        </span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" id="pay-btn-paid" onclick="selectPaymentStatus('paid')"
+                            class="py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-emerald-600 text-white border-emerald-600 shadow-sm">
+                            <span>✓ Ödendi</span>
+                        </button>
+                        <button type="button" id="pay-btn-unpaid" onclick="selectPaymentStatus('unpaid')"
+                            class="py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition flex items-center justify-center gap-1.5 bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100">
+                            <span>! Ödenmedi (Borç)</span>
+                        </button>
+                    </div>
+                    <input type="hidden" id="occupy-payment-status" value="paid">
+                </div>
+
+                <div id="occupy-duration-section">
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">Çalışma Süresi Seçin</label>
+                    <div class="grid grid-cols-4 gap-2" id="duration-options-grid">
+                        <!-- Süre seçenekleri JS ile doldurulacak -->
+                    </div>
+                    <input type="hidden" id="occupy-duration-value" value="45">
+                </div>
+
+                <div class="flex gap-2.5 pt-2">
+                    <button type="button" onclick="closeOccupyModal()" class="flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                        İptal
+                    </button>
+                    <button type="submit" id="occupy-submit-btn" class="flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-rose-600 hover:bg-rose-700 shadow-md shadow-rose-200 transition">
+                        Dolu İşaretle
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Bildirim Toast Mesajı -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Firebase SDK ve Uygulama Mantığı -->
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
