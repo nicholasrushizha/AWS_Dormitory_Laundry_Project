@@ -1,5 +1,8 @@
 
-require("dotenv").config();
+require("dotenv").config(); // Loads .env variables into process.env
+
+const pool = require("./database/connection");
+
 
 const express = require("express");
 const path = require("path");
@@ -23,6 +26,24 @@ app.get("/api/health", (req, res) => {
 
 // Serve the frontend website
 app.use(express.static(frontendPath));
+
+// quering the database to check if the connection is successful
+// pool.query("SELECT NOW()")
+//     .then(() => {
+//         console.log("PostgreSQL connected!");
+//     })
+//     .catch((error) => {
+//         console.error("PostgreSQL connection failed:", error.message);
+//     });
+
+// quering the database for machines 
+pool.query("SELECT * FROM machines")
+    .then(result => {
+        console.log("Machines:", result.rows);
+    })
+    .catch(error => {
+        console.error("Database query failed:", error.message);
+    });
 
 // Start the local server
 app.listen(PORT, "127.0.0.1", () => {
