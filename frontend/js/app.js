@@ -1,5 +1,5 @@
 
-// Ortam Değişkenleri ve Firebase Yapılandırması
+
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'yurt-camasirhane-v1';
 
 // Sabit Kullanım Ücreti (Kurutma dahil hep 20 TL)
@@ -27,37 +27,37 @@ let isAdmin = false;
 
 
 // Tarayıcı hafızasından (localStorage) kayıtlı verileri yükle
-function loadSavedLocalData() {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.machines) && parsed.machines.length > 0) {
-            machines = parsed.machines;
-        }
-        if (Array.isArray(parsed.unpaidRecords)) {
-            unpaidRecords = parsed.unpaidRecords;
-        }
-        // if (parsed.adminPin) {
-        //     adminPin = String(parsed.adminPin);
-        // }
-    } catch (err) {
-        console.error("Yerel kayıt okunamadı:", err);
-    }
-}
+// function loadSavedLocalData() {
+//     try {
+//         const raw = localStorage.getItem(STORAGE_KEY);
+//         if (!raw) return;
+//         const parsed = JSON.parse(raw);
+//         if (Array.isArray(parsed.machines) && parsed.machines.length > 0) {
+//             machines = parsed.machines;
+//         }
+//         if (Array.isArray(parsed.unpaidRecords)) {
+//             unpaidRecords = parsed.unpaidRecords;
+//         }
+//         // if (parsed.adminPin) {
+//         //     adminPin = String(parsed.adminPin);
+//         // }
+//     } catch (err) {
+//         console.error("Yerel kayıt okunamadı:", err);
+//     }
+// }
 
-// Mevcut tüm verileri kalıcı olarak kaydet
-function persistLocalState() {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            machines,
-            unpaidRecords,
-            savedAt: Date.now()
-        }));
-    } catch (err) {
-        console.error("Yerel kayıt yazılamadı:", err);
-    }
-}
+// // Mevcut tüm verileri kalıcı olarak kaydet
+// function persistLocalState() {
+//     try {
+//         localStorage.setItem(STORAGE_KEY, JSON.stringify({
+//             machines,
+//             unpaidRecords,
+//             savedAt: Date.now()
+//         }));
+//     } catch (err) {
+//         console.error("Yerel kayıt yazılamadı:", err);
+//     }
+// }
 
 //new js code for fetching machines from backend using fetch API 
 // async function loadMachinesFromBackend() {
@@ -89,7 +89,6 @@ async function loadMachinesFromBackend() {
 
         const data = await response.json();
 
-        if (data.length > 0) {
             machines = data.map(m => ({
                 ...m,
                 id: Number(m.id),
@@ -99,8 +98,7 @@ async function loadMachinesFromBackend() {
                 fee: m.fee == null ? null : Number(m.fee)
             }));
 
-            renderMachines();
-        }
+        renderMachines();
 
     } catch (error) {
         console.error("Backend machine loading failed:", error);
@@ -112,10 +110,10 @@ async function loadMachinesFromBackend() {
 
 
 // Yönetici "Kaydet" butonuna bastığında tüm verileri kalıcı kaydet
-window.saveAllDataNow = function() {
-    persistLocalState();
-    showToast("Tüm veriler kalıcı olarak kaydedildi.");
-};
+// window.saveAllDataNow = function() {
+//    // persistLocalState();
+//     showToast("Tüm veriler kalıcı olarak kaydedildi.");
+// };
 
 
 // Toast Bildirim Fonksiyonu (alert() yerine)
@@ -154,10 +152,10 @@ setInterval(() => {
     renderMachines();
 }, 15000);
 
-// Firebase Başlatma ve Yetkilendirme (RULE 1, 2, 3 uyumlu)
+
 
 async function initApp() {
-    loadSavedLocalData();
+    //loadSavedLocalData();
 
     // Restore admin login from the backend session
     try {
@@ -332,7 +330,7 @@ window.updateOccupantDetails = async function(machineId, ownerName, paymentStatu
             m.id === machineId ? updatedMachine : m
         );
 
-        persistLocalState();
+       // persistLocalState();
         renderMachines();
         renderUnpaidList();
 
@@ -383,7 +381,7 @@ window.markActiveMachinePaid = async function(machineId) {
                 : m
         );
 
-        persistLocalState();
+       // persistLocalState();
         renderMachines();
         renderUnpaidList();
 
@@ -438,7 +436,7 @@ window.markAsOccupied = async function(
                 : m
         );
 
-        persistLocalState();
+       // persistLocalState();
         renderMachines();
         renderUnpaidList();
 
@@ -500,7 +498,7 @@ window.markAsFree = async function(machineId) {
 
             unpaidRecords = [savedDebt, ...unpaidRecords];
 
-            persistLocalState();
+            //persistLocalState();
             renderUnpaidList();
 
         } catch (err) {
@@ -540,7 +538,7 @@ window.markAsFree = async function(machineId) {
                 : m
         );
 
-        persistLocalState();
+        //persistLocalState();
         renderMachines();
         renderUnpaidList();
 
@@ -881,7 +879,7 @@ window.resolveDebtRecord = async function(debtId) {
             r => String(r.id) !== String(updatedDebt.id)
         );
 
-        persistLocalState();
+        //persistLocalState();
         renderUnpaidList();
 
         showToast(
@@ -934,7 +932,7 @@ window.addExtraTime = async function(machineId, extraMins = 15) {
         machines = machines.map(m =>
             Number(m.id) === Number(machineId) ? updatedMachine : m
         );
-        persistLocalState();
+        //persistLocalState();
         renderMachines();
 
         showToast(`Süreye +${extraMins} dakika eklendi.`);
@@ -1320,7 +1318,7 @@ window.handleManualDebtSubmit = async function(e) {
 
         unpaidRecords = [savedDebt, ...unpaidRecords];
 
-        persistLocalState();
+        //persistLocalState();
         renderUnpaidList();
         closeManualDebtModal();
 
@@ -1370,10 +1368,25 @@ window.handleManualDebtSubmit = async function(e) {
 // };
 
 // Uygulamayı Başlat
-initApp();
-loadMachinesFromBackend();
-loadDebtsFromBackend();
-renderUnpaidList();
+
+
+
+// The application follows this sequence:
+// 1. Check the admin session.
+// 2. Load machines from PostgreSQL.
+// 3. Load debts from PostgreSQL.
+// 4. Finish startup after both data requests complete.
+// Machine and debt requests run simultaneously, rather than waiting for one another.
+async function startApp() {
+    await initApp();
+
+    await Promise.all([
+        loadMachinesFromBackend(),
+        loadDebtsFromBackend()
+    ]);
+}
+
+startApp();
 
 
 // Search unpaid debts by student name
