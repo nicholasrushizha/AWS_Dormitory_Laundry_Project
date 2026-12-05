@@ -1,10 +1,7 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { getFirestore, doc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 // Ortam Değişkenleri ve Firebase Yapılandırması
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'yurt-camasirhane-v1';
-const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+
 // Sabit Kullanım Ücreti (Kurutma dahil hep 20 TL)
 const FIXED_FEE = 20;
 const STORAGE_KEY = 'yurt_camasirhane_saved_state_v1';
@@ -21,14 +18,13 @@ const DEFAULT_MACHINES = [
 ];
 
 // Uygulama Durumu (State)
-let db = null;
-let auth = null;
-let currentUser = null;
+
+
 let machines = [...DEFAULT_MACHINES];
 let unpaidRecords = []; // Makinesi boşaltılmış ama borcu devam edenler
 let isAdmin = false;
-let adminPin = '2026';
-let useFirestore = false;
+//let adminPin = '2026';
+
 
 // Tarayıcı hafızasından (localStorage) kayıtlı verileri yükle
 function loadSavedLocalData() {
@@ -42,9 +38,9 @@ function loadSavedLocalData() {
         if (Array.isArray(parsed.unpaidRecords)) {
             unpaidRecords = parsed.unpaidRecords;
         }
-        if (parsed.adminPin) {
-            adminPin = String(parsed.adminPin);
-        }
+        // if (parsed.adminPin) {
+        //     adminPin = String(parsed.adminPin);
+        // }
     } catch (err) {
         console.error("Yerel kayıt okunamadı:", err);
     }
@@ -56,7 +52,6 @@ function persistLocalState() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
             machines,
             unpaidRecords,
-            adminPin,
             savedAt: Date.now()
         }));
     } catch (err) {
@@ -64,24 +59,64 @@ function persistLocalState() {
     }
 }
 
-// Yönetici "Kaydet" butonuna bastığında tüm verileri kalıcı kaydet
-window.saveAllDataNow = async function() {
-    persistLocalState();
-    if (useFirestore && currentUser && db) {
-        try {
-            for (const m of machines) {
-                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'machines', m.id), m);
-            }
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig'), { pin: adminPin }, { merge: true });
-            showToast("Tüm veriler kalıcı olarak kaydedildi.");
-        } catch (err) {
-            console.error("Bulut kayıt hatası:", err);
-            showToast("Veriler cihaz hafızasına kaydedildi.");
+//new js code for fetching machines from backend using fetch API 
+// async function loadMachinesFromBackend() {
+//     try {
+//         const response = await fetch("/api/machines");
+
+//         if (!response.ok) {
+//             throw new Error("Failed to fetch machines");
+//         }
+
+//         const data = await response.json();
+
+//         if (data.length > 0) {
+//             machines = data;
+//             renderMachines();
+//         }
+
+//     } catch (error) {
+//         console.error("Backend machine loading failed:", error);
+//     }
+// }
+async function loadMachinesFromBackend() {
+    try {
+        const response = await fetch("/api/machines");
+
+        if (!response.ok) {
+            throw new Error("Failed to fetch machines");
         }
-    } else {
-        showToast("Tüm veriler kalıcı olarak kaydedildi.");
+
+        const data = await response.json();
+
+        if (data.length > 0) {
+            machines = data.map(m => ({
+                ...m,
+                id: Number(m.id),
+                startedAt: m.startedAt == null ? null : Number(m.startedAt),
+                endTime: m.endTime == null ? null : Number(m.endTime),
+                durationMins: m.durationMins == null ? null : Number(m.durationMins),
+                fee: m.fee == null ? null : Number(m.fee)
+            }));
+
+            renderMachines();
+        }
+
+    } catch (error) {
+        console.error("Backend machine loading failed:", error);
     }
+}
+
+
+
+
+
+// Yönetici "Kaydet" butonuna bastığında tüm verileri kalıcı kaydet
+window.saveAllDataNow = function() {
+    persistLocalState();
+    showToast("Tüm veriler kalıcı olarak kaydedildi.");
 };
+
 
 // Toast Bildirim Fonksiyonu (alert() yerine)
 window.showToast = function(message, type = 'success') {
@@ -120,46 +155,34 @@ setInterval(() => {
 }, 15000);
 
 // Firebase Başlatma ve Yetkilendirme (RULE 1, 2, 3 uyumlu)
+
 async function initApp() {
     loadSavedLocalData();
+
+    // Restore admin login from the backend session
+    try {
+        const response = await fetch('/api/admin/status');
+
+        if (!response.ok) {
+            throw new Error('Failed to check admin session');
+        }
+
+        const data = await response.json();
+        isAdmin = data.isAdmin === true;
+
+        setConnectionStatus(true, 'Sunucu bağlantısı aktif');
+
+    } catch (error) {
+        console.error("Admin session check failed:", error);
+        isAdmin = false;
+        setConnectionStatus(false, 'Sunucu bağlantısı yok');
+    }
+
     renderAdminButtons();
     renderMachines();
     renderUnpaidList();
-
-    if (!firebaseConfig) {
-        setConnectionStatus(false, 'Yerel Kayıt Aktif');
-        return;
-    }
-
-    try {
-        const app = initializeApp(firebaseConfig);
-        auth = getAuth(app);
-        db = getFirestore(app);
-
-        // RULE 3: Önce kimlik doğrulaması yap ve bekle
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-            await signInAnonymously(auth);
-        }
-
-        onAuthStateChanged(auth, async (user) => {
-            currentUser = user;
-            if (!user) return;
-
-            useFirestore = true;
-            setConnectionStatus(true, 'Canlı Bağlantı Aktif');
-            await ensureInitialData();
-            subscribeToRealtimeUpdates();
-        });
-
-    } catch (error) {
-        console.error("Firebase başlatma hatası:", error);
-        setConnectionStatus(false, 'Çevrimdışı Mod');
-        renderAdminButtons();
-        renderMachines();
-    }
 }
+
 
 function setConnectionStatus(isOnline, text) {
     const dot = document.getElementById('connection-dot');
@@ -170,79 +193,9 @@ function setConnectionStatus(isOnline, text) {
     }
 }
 
-// İlk kurulumda veritabanı boşsa varsayılan makineleri oluştur
-async function ensureInitialData() {
-    if (!currentUser || !db) return;
-    try {
-        // RULE 1: Katı yol yapısı (/artifacts/{appId}/public/data/{collectionName})
-        const machinesCol = collection(db, 'artifacts', appId, 'public', 'data', 'machines');
-        const snapshot = await getDocs(machinesCol);
 
-        if (snapshot.empty) {
-            for (const m of DEFAULT_MACHINES) {
-                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'machines', m.id), m);
-            }
-        }
 
-        const configDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
-        const configSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'settings'));
-        if (configSnap.empty) {
-            await setDoc(configDocRef, { pin: '2026' });
-        }
-    } catch (err) {
-        console.error("Başlangıç verisi oluşturulurken hata:", err);
-    }
-}
 
-// Gerçek Zamanlı Dinleyiciler (onSnapshot + hata callback)
-function subscribeToRealtimeUpdates() {
-    if (!currentUser || !db) return;
-
-    // Makineleri dinle (RULE 2: orderBy veya limit kullanmadan tüm koleksiyonu çek, JS içinde sırala)
-    const machinesCol = collection(db, 'artifacts', appId, 'public', 'data', 'machines');
-    onSnapshot(machinesCol, (snapshot) => {
-        const fetched = [];
-        snapshot.forEach((docSnap) => {
-            fetched.push(docSnap.data());
-        });
-
-        if (fetched.length > 0) {
-            fetched.sort((a, b) => a.number - b.number);
-            machines = fetched;
-        }
-        renderAdminButtons();
-        renderMachines();
-        renderUnpaidList();
-    }, (error) => {
-        console.error("Makine verisi dinleme hatası:", error);
-        showToast("Veri senkronizasyonunda gecikme yaşandı.", "error");
-    });
-
-    // Ödeme yapmayanlar (borç) koleksiyonunu dinle
-    const unpaidCol = collection(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords');
-    onSnapshot(unpaidCol, (snapshot) => {
-        const fetchedDebts = [];
-        snapshot.forEach((docSnap) => {
-            fetchedDebts.push({ id: docSnap.id, ...docSnap.data() });
-        });
-        fetchedDebts.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        unpaidRecords = fetchedDebts;
-        renderUnpaidList();
-    }, (error) => {
-        console.error("Borç listesi dinleme hatası:", error);
-    });
-
-    // Yönetici PIN ve Ücret ayarını dinle
-    const configRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
-    onSnapshot(configRef, (docSnap) => {
-        if (docSnap.exists()) {
-            const data = docSnap.data();
-            if (data.pin) adminPin = data.pin;
-        }
-    }, (error) => {
-        console.error("Ayar dinleme hatası:", error);
-    });
-}
 
 // Ödeme Durumu Seçimi (Modal içi)
 window.selectPaymentStatus = function(status) {
@@ -262,7 +215,8 @@ window.selectPaymentStatus = function(status) {
 // Makine Durumu Güncelleme İşlemleri
 window.openOccupyModal = function(machineId, mode = 'create', preselectedDuration = null) {
     if (!isAdmin) return;
-    const machine = machines.find(m => m.id === machineId);
+    //const machine = machines.find(m => m.id === machineId);
+    const machine = machines.find(m => String(m.id) === String(machineId));
     if (!machine) return;
 
     const modal = document.getElementById('occupy-modal');
@@ -354,56 +308,102 @@ window.handleOccupySubmit = async function(e) {
 
 window.updateOccupantDetails = async function(machineId, ownerName, paymentStatus, fee) {
     if (!isAdmin) return;
-    const updatedFields = {
-        ownerName: ownerName,
-        paymentStatus: paymentStatus,
-        fee: fee
-    };
 
-    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
-    persistLocalState();
-    renderMachines();
-    renderUnpaidList();
+    try {
+        const response = await fetch(`/api/machines/${machineId}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                ownerName,
+                paymentStatus,
+                fee
+            })
+        });
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
-            await updateDoc(docRef, updatedFields);
-            showToast("Kayıt ve ödeme bilgisi güncellendi.");
-        } catch (err) {
-            console.error("Bilgi güncelleme hatası:", err);
-            showToast("Bilgi güncellenemedi!", "error");
+        if (!response.ok) {
+            throw new Error('Failed to update machine details');
         }
-    } else {
+
+        const updatedMachine = await response.json();
+
+        machines = machines.map(m =>
+            m.id === machineId ? updatedMachine : m
+        );
+
+        persistLocalState();
+        renderMachines();
+        renderUnpaidList();
+
         showToast("Kayıt ve ödeme bilgisi güncellendi.");
+
+    } catch (error) {
+        console.error("Machine details update error:", error);
+        showToast("Bilgi güncellenemedi!", "error");
     }
 };
 
 // Çalışan makinede ödemeyi hızlıca "Ödendi" yap
 window.markActiveMachinePaid = async function(machineId) {
     if (!isAdmin) return;
-    const updatedFields = { paymentStatus: 'paid' };
-    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
-    persistLocalState();
-    renderMachines();
-    renderUnpaidList();
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
-            await updateDoc(docRef, updatedFields);
-            showToast("Ödeme alındı olarak işaretlendi.");
-        } catch (err) {
-            console.error("Ödeme güncelleme hatası:", err);
-            showToast("Güncelleme başarısız!", "error");
+    const machine = machines.find(
+        m => String(m.id) === String(machineId)
+    );
+
+    if (!machine) return;
+
+    const updatedFields = {
+        status: machine.status,
+        ownerName: machine.ownerName,
+        paymentStatus: 'paid',
+        startedAt: machine.startedAt,
+        endTime: machine.endTime
+    };
+
+    try {
+        const response = await fetch(`/api/machines/${machineId}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(updatedFields)
+        });
+
+        if (!response.ok) {
+            throw new Error('Payment update failed');
         }
-    } else {
+
+        const updatedMachine = await response.json();
+
+        machines = machines.map(m =>
+            String(m.id) === String(updatedMachine.id)
+                ? updatedMachine
+                : m
+        );
+
+        persistLocalState();
+        renderMachines();
+        renderUnpaidList();
+
         showToast("Ödeme alındı olarak işaretlendi.");
+
+    } catch (err) {
+        console.error("Ödeme güncelleme hatası:", err);
+        showToast("Güncelleme başarısız!", "error");
     }
 };
 
-window.markAsOccupied = async function(machineId, durationMins, ownerName = 'Belirtilmedi', paymentStatus = 'paid', fee = FIXED_FEE) {
+window.markAsOccupied = async function(
+    machineId,
+    durationMins,
+    ownerName = 'Belirtilmedi',
+    paymentStatus = 'paid',
+    fee = FIXED_FEE
+) {
     if (!isAdmin) return;
+
     const now = Date.now();
     const endTime = now + durationMins * 60000;
 
@@ -417,55 +417,100 @@ window.markAsOccupied = async function(machineId, durationMins, ownerName = 'Bel
         durationMins: durationMins
     };
 
-    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
-    persistLocalState();
-    renderMachines();
-    renderUnpaidList();
+    try {
+        const response = await fetch(`/api/machines/${machineId}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(updatedFields)
+        });
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
-            await updateDoc(docRef, updatedFields);
-            showToast(`${ownerName} adına ${durationMins} dk DOLU işaretlendi.`);
-        } catch (err) {
-            console.error("Güncelleme hatası:", err);
-            showToast("Güncelleme kaydedilemedi!", "error");
+        if (!response.ok) {
+            throw new Error('Machine update failed');
         }
-    } else {
-        showToast(`${ownerName} adına ${durationMins} dk DOLU işaretlendi.`);
+
+        const updatedMachine = await response.json();
+
+        machines = machines.map(m =>
+            m.id === updatedMachine.id
+                ? updatedMachine
+                : m
+        );
+
+        persistLocalState();
+        renderMachines();
+        renderUnpaidList();
+
+        showToast(
+            `${ownerName} adına ${durationMins} dk DOLU işaretlendi.`
+        );
+
+    } catch (err) {
+        console.error("Makine güncelleme hatası:", err);
+        showToast("Güncelleme kaydedilemedi!", "error");
     }
 };
 
+
+
+
 window.markAsFree = async function(machineId) {
     if (!isAdmin) return;
-    const targetMachine = machines.find(m => m.id === machineId);
 
-    // Eğer makine boşaltılırken ödemesi "Ödenmedi" ise borç listesine kalıcı aktar
-    if (targetMachine && targetMachine.status === 'occupied' && targetMachine.paymentStatus === 'unpaid') {
-        const debtId = 'debt-' + Date.now();
-        const debtRecord = {
-            id: debtId,
-            ownerName: targetMachine.ownerName || 'Belirtilmedi',
-            machineName: targetMachine.name,
-            fee: FIXED_FEE,
-            usedAt: targetMachine.startedAt || Date.now(),
-            createdAt: Date.now()
-        };
+    // Find the machine (IDs may be numbers or strings)
+    const targetMachine = machines.find(
+        m => String(m.id) === String(machineId)
+    );
 
-        unpaidRecords = [debtRecord, ...unpaidRecords];
-        persistLocalState();
-        if (useFirestore && currentUser && db) {
-            try {
-                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId), debtRecord);
-            } catch (err) {
-                console.error("Borç kaydı oluşturma hatası:", err);
-            }
-        }
-        showToast(`${debtRecord.ownerName} ödeme yapmadığı için borç listesine aktarıldı.`, "info");
-    } else {
-        showToast("Makine BOŞ (Müsait) durumuna getirildi.");
+    if (!targetMachine) {
+        showToast("Makine bulunamadı!", "error");
+        return;
     }
 
+    // If the machine was occupied and unpaid, save its debt to PostgreSQL
+    if (
+        targetMachine.status === 'occupied' &&
+        targetMachine.paymentStatus === 'unpaid'
+    ) {
+        const now = Date.now();
+
+        const debtRecord = {
+            ownerName: targetMachine.ownerName || 'Belirtilmedi',
+            machineName: targetMachine.name,
+            fee: targetMachine.fee || FIXED_FEE,
+            usedAt: targetMachine.startedAt || now,
+            createdAt: now
+        };
+
+        try {
+            const debtResponse = await fetch('/api/debts', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(debtRecord)
+            });
+
+            if (!debtResponse.ok) {
+                throw new Error('Failed to save debt to PostgreSQL');
+            }
+
+            const savedDebt = await debtResponse.json();
+
+            unpaidRecords = [savedDebt, ...unpaidRecords];
+
+            persistLocalState();
+            renderUnpaidList();
+
+        } catch (err) {
+            console.error("Borç kaydetme hatası:", err);
+            showToast("Borç PostgreSQL'e kaydedilemedi!", "error");
+            return;
+        }
+    }
+
+    // Now mark the machine as free in PostgreSQL
     const updatedFields = {
         status: 'free',
         ownerName: '',
@@ -474,21 +519,40 @@ window.markAsFree = async function(machineId) {
         endTime: null
     };
 
-    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
-    persistLocalState();
-    renderMachines();
-    renderUnpaidList();
+    try {
+        const response = await fetch(`/api/machines/${machineId}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(updatedFields)
+        });
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
-            await updateDoc(docRef, updatedFields);
-        } catch (err) {
-            console.error("Güncelleme hatası:", err);
-            showToast("Güncelleme kaydedilemedi!", "error");
+        if (!response.ok) {
+            throw new Error('Machine update failed');
         }
+
+        const updatedMachine = await response.json();
+
+        machines = machines.map(m =>
+            String(m.id) === String(updatedMachine.id)
+                ? updatedMachine
+                : m
+        );
+
+        persistLocalState();
+        renderMachines();
+        renderUnpaidList();
+
+        showToast("Makine boşaltıldı ve güncellendi.");
+
+    } catch (err) {
+        console.error("Makine güncelleme hatası:", err);
+        showToast("Makine güncellemesi kaydedilemedi!", "error");
     }
 };
+
+
 // Zaman ve Tarih Formatlama Yardımcıları
 function formatTime(timestamp) {
     if (!timestamp) return '--:--';
@@ -520,6 +584,119 @@ function getRemainingInfo(endTime) {
 }
 
 // Ödeme Yapmayanlar (Borç Listesi) Render Fonksiyonu
+// function renderUnpaidList() {
+//     const container = document.getElementById('unpaid-list-container');
+//     const badge = document.getElementById('unpaid-total-badge');
+//     const addBtn = document.getElementById('add-manual-debt-btn');
+
+//     if (addBtn) {
+//         if (isAdmin) {
+//             addBtn.classList.remove('hidden');
+//             addBtn.classList.add('inline-flex');
+//         } else {
+//             addBtn.classList.add('hidden');
+//             addBtn.classList.remove('inline-flex');
+//         }
+//     }
+
+//     // Şu an makinede çalışan ve "Ödenmedi" olanlar + geçmişten devreden borçlular
+//     const activeUnpaid = machines
+//         .filter(m => m.status === 'occupied' && m.paymentStatus === 'unpaid')
+//         .map(m => ({
+//             id: m.id,
+//             isActiveMachine: true,
+//             ownerName: m.ownerName || 'Belirtilmedi',
+//             machineName: `${m.name} (Şu an çalışıyor)`,
+//             fee: m.fee || 0,
+//             usedAt: m.startedAt || Date.now()
+//         }));
+
+//     const pastUnpaid = unpaidRecords.map(r => ({
+//         id: r.id,
+//         isActiveMachine: false,
+//         ownerName: r.ownerName || 'Belirtilmedi',
+//         machineName: r.machineName || 'Makine Kullanımı',
+//         fee: r.fee || 0,
+//         usedAt: r.usedAt || r.createdAt || Date.now()
+//     }));
+
+//     const allUnpaid = [...activeUnpaid, ...pastUnpaid];
+//     const totalAmount = allUnpaid.reduce((sum, item) => sum + (Number(item.fee) || 0), 0);
+
+//     if (badge) {
+//         badge.textContent = `${allUnpaid.length} Kişi • ₺${totalAmount}`;
+//     }
+
+//     if (!container) return;
+
+//     if (allUnpaid.length === 0) {
+//         container.innerHTML = `
+//             <div class="p-8 text-center">
+//                 <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-2.5">
+//                     <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+//                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+//                     </svg>
+//                 </div>
+//                 <p class="text-sm font-bold text-slate-800">Ödeme yapmayan kimse bulunmuyor</p>
+//                 <p class="text-xs text-slate-500 mt-0.5">Tüm kullanımların ödemesi alınmış durumda.</p>
+//             </div>
+//         `;
+//         return;
+//     }
+
+//     container.innerHTML = allUnpaid.map(item => {
+//         const safeName = escapeHTML(item.ownerName);
+//         const safeMachine = escapeHTML(item.machineName);
+//         const dateText = formatDateTime(item.usedAt);
+
+//         const actionBtnHTML = isAdmin ? `
+//             <button onclick="${item.isActiveMachine ? `markActiveMachinePaid('${item.id}')` : `resolveDebtRecord('${item.id}')`}"
+//                 class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center gap-1">
+//                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+//                     <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+//                 </svg>
+//                 <span>Ödeme Alındı</span>
+//             </button>
+//         ` : '';
+
+//         return `
+//             <div class="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition">
+//                 <div class="flex items-start sm:items-center gap-3 min-w-0">
+//                     <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 font-extrabold text-sm flex items-center justify-center shrink-0">
+//                         ₺${item.fee}
+//                     </div>
+//                     <div class="min-w-0">
+//                         <div class="flex flex-wrap items-center gap-2">
+//                             <p class="text-sm font-extrabold text-slate-900 truncate">${safeName}</p>
+//                             <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${item.isActiveMachine ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">
+//                                 ${item.isActiveMachine ? 'Makinede • Ödenmedi' : 'Ödenmedi'}
+//                             </span>
+//                         </div>
+//                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
+//                             <span class="font-medium text-slate-700">${safeMachine}</span>
+//                             <span>•</span>
+//                             <span class="flex items-center gap-1">
+//                                 <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+//                                     <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+//                                     <line x1="16" y1="2" x2="16" y2="6" />
+//                                     <line x1="8" y1="2" x2="8" y2="6" />
+//                                     <line x1="3" y1="10" x2="21" y2="10" />
+//                                 </svg>
+//                                 ${dateText}
+//                             </span>
+//                         </div>
+//                     </div>
+//                 </div>
+//                 <div class="flex items-center justify-end gap-2">
+//                     ${actionBtnHTML}
+//                 </div>
+//             </div>
+//         `;
+//     }).join('');
+// }
+
+
+// Ödeme Yapmayanlar (Borç Listesi) Render Fonksiyonu
 function renderUnpaidList() {
     const container = document.getElementById('unpaid-list-container');
     const badge = document.getElementById('unpaid-total-badge');
@@ -535,7 +712,7 @@ function renderUnpaidList() {
         }
     }
 
-    // Şu an makinede çalışan ve "Ödenmedi" olanlar + geçmişten devreden borçlular
+    // Active unpaid machines
     const activeUnpaid = machines
         .filter(m => m.status === 'occupied' && m.paymentStatus === 'unpaid')
         .map(m => ({
@@ -547,6 +724,7 @@ function renderUnpaidList() {
             usedAt: m.startedAt || Date.now()
         }));
 
+    // Historical unpaid debts
     const pastUnpaid = unpaidRecords.map(r => ({
         id: r.id,
         isActiveMachine: false,
@@ -557,15 +735,45 @@ function renderUnpaidList() {
     }));
 
     const allUnpaid = [...activeUnpaid, ...pastUnpaid];
-    const totalAmount = allUnpaid.reduce((sum, item) => sum + (Number(item.fee) || 0), 0);
 
+    // Group records by normalized student name
+    const groupedDebts = new Map();
+
+    allUnpaid.forEach(item => {
+        const normalizedName = item.ownerName
+            .trim()
+            .replace(/\s+/g, ' ')
+            .toLocaleLowerCase('tr-TR');
+
+        if (!groupedDebts.has(normalizedName)) {
+            groupedDebts.set(normalizedName, {
+                ownerName: item.ownerName.trim(),
+                items: [],
+                total: 0
+            });
+        }
+
+        const group = groupedDebts.get(normalizedName);
+
+        group.items.push(item);
+        group.total += Number(item.fee) || 0;
+    });
+
+    const groups = Array.from(groupedDebts.values());
+
+    const totalAmount = groups.reduce(
+        (sum, group) => sum + group.total,
+        0
+    );
+
+    // Badge now counts students instead of individual debts
     if (badge) {
-        badge.textContent = `${allUnpaid.length} Kişi • ₺${totalAmount}`;
+        badge.textContent = `${groups.length} Öğrenci • ₺${totalAmount}`;
     }
 
     if (!container) return;
 
-    if (allUnpaid.length === 0) {
+    if (groups.length === 0) {
         container.innerHTML = `
             <div class="p-8 text-center">
                 <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-2.5">
@@ -580,106 +788,160 @@ function renderUnpaidList() {
         return;
     }
 
-    container.innerHTML = allUnpaid.map(item => {
-        const safeName = escapeHTML(item.ownerName);
-        const safeMachine = escapeHTML(item.machineName);
-        const dateText = formatDateTime(item.usedAt);
+    container.innerHTML = groups.map(group => {
+        const safeName = escapeHTML(group.ownerName);
 
-        const actionBtnHTML = isAdmin ? `
-            <button onclick="${item.isActiveMachine ? `markActiveMachinePaid('${item.id}')` : `resolveDebtRecord('${item.id}')`}"
-                class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center gap-1">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-                <span>Ödeme Alındı</span>
-            </button>
-        ` : '';
+        const transactionsHTML = group.items.map(item => {
+            const safeMachine = escapeHTML(item.machineName);
+            const dateText = formatDateTime(item.usedAt);
 
-        return `
-            <div class="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition">
-                <div class="flex items-start sm:items-center gap-3 min-w-0">
-                    <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 font-extrabold text-sm flex items-center justify-center shrink-0">
-                        ₺${item.fee}
-                    </div>
+            const actionBtnHTML = isAdmin ? `
+                <button onclick="${item.isActiveMachine
+                    ? `markActiveMachinePaid('${item.id}')`
+                    : `resolveDebtRecord('${item.id}')`}"
+                    class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shrink-0">
+                    ✓ Ödeme Alındı
+                </button>
+            ` : '';
+
+            return `
+                <div class="p-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div class="min-w-0">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <p class="text-sm font-extrabold text-slate-900 truncate">${safeName}</p>
-                            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${item.isActiveMachine ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">
-                                ${item.isActiveMachine ? 'Makinede • Ödenmedi' : 'Ödenmedi'}
-                            </span>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
-                            <span class="font-medium text-slate-700">${safeMachine}</span>
-                            <span>•</span>
-                            <span class="flex items-center gap-1">
-                                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                                    <line x1="16" y1="2" x2="16" y2="6" />
-                                    <line x1="8" y1="2" x2="8" y2="6" />
-                                    <line x1="3" y1="10" x2="21" y2="10" />
-                                </svg>
-                                ${dateText}
-                            </span>
-                        </div>
+                        <p class="text-xs font-bold text-slate-700">${safeMachine}</p>
+                        <p class="text-xs text-slate-500 mt-1">${dateText}</p>
+                        <p class="text-sm font-extrabold text-rose-600 mt-1">₺${item.fee}</p>
                     </div>
-                </div>
-                <div class="flex items-center justify-end gap-2">
                     ${actionBtnHTML}
                 </div>
-            </div>
+            `;
+        }).join('');
+
+        return `
+            <details class="border-b border-slate-100 group">
+                <summary class="p-4 sm:px-6 cursor-pointer list-none flex items-center justify-between gap-3 hover:bg-slate-50 transition">
+                    <div class="min-w-0">
+                        <p class="text-sm font-extrabold text-slate-900">${safeName}</p>
+                        <p class="text-xs text-slate-500 mt-1">
+                            ${group.items.length} unpaid transaction${group.items.length === 1 ? '' : 's'}
+                        </p>
+                    </div>
+
+                    <div class="flex items-center gap-3 shrink-0">
+                        <span class="text-base font-extrabold text-rose-600">₺${group.total}</span>
+                        <span class="text-slate-400 transition-transform group-open:rotate-180">▼</span>
+                    </div>
+                </summary>
+
+                <div class="bg-slate-50/70">
+                    ${transactionsHTML}
+                </div>
+            </details>
         `;
     }).join('');
+}
+
+
+//load debts from backend API
+async function loadDebtsFromBackend() {
+    //if (!isAdmin) return;
+
+    try {
+        const response = await fetch("/api/debts");
+
+        if (!response.ok) {
+            throw new Error("Failed to fetch debts");
+        }
+
+        const data = await response.json();
+
+        unpaidRecords = data;
+        renderUnpaidList();
+
+    } catch (error) {
+        console.error("Backend debt loading failed:", error);
+    }
 }
 
 // Geçmiş Borç Kaydını Kapatma (Silme)
 window.resolveDebtRecord = async function(debtId) {
     if (!isAdmin) return;
-    unpaidRecords = unpaidRecords.filter(r => r.id !== debtId);
-    persistLocalState();
-    renderUnpaidList();
 
-    if (useFirestore && currentUser && db) {
-        try {
-            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId));
-            showToast("Borç ödendi olarak işaretlendi ve listeden kaldırıldı.");
-        } catch (err) {
-            console.error("Borç silme hatası:", err);
-            showToast("Kayıt güncellenirken hata oluştu!", "error");
+    try {
+        const response = await fetch(`/api/debts/${debtId}`, {
+            method: 'PATCH'
+        });
+
+        if (!response.ok) {
+            throw new Error('Debt payment update failed');
         }
-    } else {
-        showToast("Borç ödendi olarak işaretlendi ve listeden kaldırıldı.");
+
+        const updatedDebt = await response.json();
+
+        unpaidRecords = unpaidRecords.filter(
+            r => String(r.id) !== String(updatedDebt.id)
+        );
+
+        persistLocalState();
+        renderUnpaidList();
+
+        showToast(
+            "Borç ödendi olarak işaretlendi."
+        );
+
+    } catch (err) {
+        console.error("Borç ödeme hatası:", err);
+        showToast("Borç güncellenemedi!", "error");
     }
 };
 
 window.addExtraTime = async function(machineId, extraMins = 15) {
     if (!isAdmin) return;
-    const target = machines.find(m => m.id === machineId);
+
+    const target = machines.find(m => Number(m.id) === Number(machineId));
     if (!target || target.status !== 'occupied') return;
 
-    const baseEnd = target.endTime && target.endTime > Date.now() ? target.endTime : Date.now();
-    const newEndTime = baseEnd + extraMins * 60000;
-    const newDuration = (target.durationMins || 45) + extraMins;
+    const now = Date.now();
+    const currentEnd = Number(target.endTime);
 
-    const updatedFields = {
-        endTime: newEndTime,
-        durationMins: newDuration
-    };
+    const baseEnd =
+        Number.isFinite(currentEnd) &&
+        currentEnd > now &&
+        currentEnd < now + 7 * 24 * 60 * 60 * 1000
+            ? currentEnd
+            : now;
 
-    machines = machines.map(m => m.id === machineId ? { ...m, ...updatedFields } : m);
-    persistLocalState();
-    renderMachines();
+    const newEndTime = baseEnd + Number(extraMins) * 60000;
+    const newDuration = Number(target.durationMins || 45) + Number(extraMins);
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'machines', machineId);
-            await updateDoc(docRef, updatedFields);
-            showToast(`Süreye +${extraMins} dakika eklendi.`);
-        } catch (err) {
-            console.error("Süre ekleme hatası:", err);
-            showToast("Süre eklenemedi!", "error");
+    try {
+        const response = await fetch(`/api/machines/${machineId}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                endTime: newEndTime,
+                durationMins: newDuration
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error('Failed to add extra time');
         }
-    } else {
+
+        const updatedMachine = await response.json();
+
+        machines = machines.map(m =>
+            Number(m.id) === Number(machineId) ? updatedMachine : m
+        );
+        persistLocalState();
+        renderMachines();
+
         showToast(`Süreye +${extraMins} dakika eklendi.`);
+
+    } catch (error) {
+        console.error("Extra time update error:", error);
+        showToast("Süre eklenemedi!", "error");
     }
 };
 
@@ -955,22 +1217,43 @@ window.closeAdminModal = function() {
     modal.classList.remove('flex');
 };
 
-window.handleAdminLogin = function(e) {
+window.handleAdminLogin = async function(e) {
     e.preventDefault();
+
     const input = document.getElementById('pin-input');
     const errorEl = document.getElementById('pin-error');
 
-    if (input.value.trim() === adminPin) {
+    try {
+        const response = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                password: input.value.trim()
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error('Incorrect admin password');
+        }
+
         isAdmin = true;
+
         closeAdminModal();
         renderAdminButtons();
         renderMachines();
+        loadDebtsFromBackend();
         renderUnpaidList();
+
         showToast("Yönetici moduna giriş yapıldı.", "info");
-    } else {
+
+    } catch (error) {
         errorEl.classList.remove('hidden');
         input.value = '';
         input.focus();
+
+        console.error("Admin login error:", error);
     }
 };
 
@@ -978,6 +1261,7 @@ window.logoutAdmin = function() {
     isAdmin = false;
     renderAdminButtons();
     renderMachines();
+    loadDebtsFromBackend();
     renderUnpaidList();
     showToast("Yönetici oturumu kapatıldı.");
 };
@@ -998,77 +1282,122 @@ window.closeManualDebtModal = function() {
     modal.classList.remove('flex');
 };
 
+
 window.handleManualDebtSubmit = async function(e) {
     e.preventDefault();
+
     if (!isAdmin) return;
+
     const ownerName = document.getElementById('manual-debt-owner').value.trim();
     const machineName = document.getElementById('manual-debt-machine').value;
+
     if (!ownerName) return;
 
-    const debtId = 'debt-' + Date.now();
+    const now = Date.now();
+
     const debtRecord = {
-        id: debtId,
-        ownerName,
-        machineName,
+        ownerName: ownerName,
+        machineName: machineName,
         fee: FIXED_FEE,
-        usedAt: Date.now(),
-        createdAt: Date.now()
+        usedAt: now,
+        createdAt: now
     };
 
-    unpaidRecords = [debtRecord, ...unpaidRecords];
-    persistLocalState();
-    renderUnpaidList();
-    closeManualDebtModal();
+    try {
+        const response = await fetch('/api/debts', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(debtRecord)
+        });
 
-    if (useFirestore && currentUser && db) {
-        try {
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'unpaidRecords', debtId), debtRecord);
-            showToast("Borç kaydı listeye eklendi.");
-        } catch (err) {
-            console.error("Manuel borç ekleme hatası:", err);
-            showToast("Kayıt eklenirken hata oluştu!", "error");
+        if (!response.ok) {
+            throw new Error('Failed to save debt to PostgreSQL');
         }
-    } else {
-        showToast("Borç kaydı listeye eklendi.");
+
+        const savedDebt = await response.json();
+
+        unpaidRecords = [savedDebt, ...unpaidRecords];
+
+        persistLocalState();
+        renderUnpaidList();
+        closeManualDebtModal();
+
+        showToast("Borç kaydı PostgreSQL'e eklendi.");
+
+    } catch (err) {
+        console.error("Manuel borç ekleme hatası:", err);
+        showToast("Borç PostgreSQL'e kaydedilemedi!", "error");
     }
 };
 
-window.openPinSettingsModal = function() {
-    const modal = document.getElementById('pin-settings-modal');
-    document.getElementById('new-pin-input').value = '';
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-};
 
-window.closePinSettingsModal = function() {
-    const modal = document.getElementById('pin-settings-modal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-};
+// window.openPinSettingsModal = function() {
+//     const modal = document.getElementById('pin-settings-modal');
+//     document.getElementById('new-pin-input').value = '';
+//     modal.classList.remove('hidden');
+//     modal.classList.add('flex');
+// };
 
-window.handlePinChange = async function(e) {
-    e.preventDefault();
-    const newPin = document.getElementById('new-pin-input').value.trim();
-    if (newPin.length < 4) return;
+// window.closePinSettingsModal = function() {
+//     const modal = document.getElementById('pin-settings-modal');
+//     modal.classList.add('hidden');
+//     modal.classList.remove('flex');
+// };
 
-    adminPin = newPin;
-    persistLocalState();
+// window.handlePinChange = async function(e) {
+//     e.preventDefault();
+//     const newPin = document.getElementById('new-pin-input').value.trim();
+//     if (newPin.length < 4) return;
 
-    if (useFirestore && currentUser && db) {
-        try {
-            const configRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
-            await setDoc(configRef, { pin: newPin }, { merge: true });
-            showToast("Yeni yönetici PIN kodu kaydedildi.");
-        } catch (err) {
-            console.error("PIN güncelleme hatası:", err);
-            showToast("PIN güncellenirken hata oluştu!", "error");
-        }
-    } else {
-        showToast("Yeni yönetici PIN kodu ayarlandı.");
-    }
-    closePinSettingsModal();
-};
+//     adminPin = newPin;
+//     persistLocalState();
+
+//     if (useFirestore && currentUser && db) {
+//         try {
+//             const configRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'adminConfig');
+//             await setDoc(configRef, { pin: newPin }, { merge: true });
+//             showToast("Yeni yönetici PIN kodu kaydedildi.");
+//         } catch (err) {
+//             console.error("PIN güncelleme hatası:", err);
+//             showToast("PIN güncellenirken hata oluştu!", "error");
+//         }
+//     } else {
+//         showToast("Yeni yönetici PIN kodu ayarlandı.");
+//     }
+//     closePinSettingsModal();
+// };
 
 // Uygulamayı Başlat
 initApp();
+loadMachinesFromBackend();
+loadDebtsFromBackend();
 renderUnpaidList();
+
+
+// Search unpaid debts by student name
+const debtSearchInput = document.getElementById('debt-search-input');
+
+if (debtSearchInput) {
+    debtSearchInput.addEventListener('input', function() {
+        const searchTerm = this.value
+            .trim()
+            .toLocaleLowerCase('tr-TR');
+
+        const studentEntries = document.querySelectorAll(
+            '#unpaid-list-container details'
+        );
+
+        studentEntries.forEach(entry => {
+            const studentName = entry.querySelector('summary')
+                ?.textContent
+                .toLocaleLowerCase('tr-TR') || '';
+
+            entry.classList.toggle(
+                'hidden',
+                !studentName.includes(searchTerm)
+            );
+        });
+    });
+}
