@@ -77,6 +77,13 @@ app.post("/api/admin/login", (req, res) => {
 });
 
 
+// Check whether an admin session is active
+app.get("/api/admin/status", (req, res) => {
+    res.json({
+        isAdmin: req.session && req.session.isAdmin === true
+    });
+});
+
 
 // Protect admin-only API routes
 function requireAdmin(req, res, next) {
@@ -93,24 +100,59 @@ function requireAdmin(req, res, next) {
 app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
     try {
         const { id } = req.params;
+        // const {
+        //     status,
+        //     ownerName,
+        //     paymentStatus,
+        //     startedAt,
+        //     endTime
+        // } = req.body;
         const {
             status,
             ownerName,
             paymentStatus,
             startedAt,
-            endTime
+            endTime,
+            fee,
+            durationMins
         } = req.body;
 
         const result = await pool.query(
-            `
+           
+                                // UPDATE machines
+                                // SET
+                                //     status = $1,
+                                //     owner_name = $2,
+                                //     payment_status = $3,
+                                //     started_at = $4,
+                                //     end_time = $5
+                                // WHERE id = $6
+                                // RETURNING
+                                //     id,
+                                //     name,
+                                //     type,
+                                //     number,
+                                //     status,
+                                //     owner_name AS "ownerName",
+                                //     payment_status AS "paymentStatus",
+                                //     fee,
+                                //     started_at AS "startedAt",
+                                //     end_time AS "endTime",
+            
+                            //     duration_mins AS "durationMins"
+           
+
+             `
             UPDATE machines
             SET
-                status = $1,
-                owner_name = $2,
-                payment_status = $3,
-                started_at = $4,
-                end_time = $5
-            WHERE id = $6
+                status = COALESCE($1, status),
+                owner_name = COALESCE($2, owner_name),
+                payment_status = COALESCE($3, payment_status),
+                started_at = COALESCE($4, started_at),
+                end_time = COALESCE($5, end_time),
+                fee = COALESCE($6, fee),
+                duration_mins = COALESCE($7, duration_mins)
+            WHERE id = $8
             RETURNING
                 id,
                 name,
@@ -124,12 +166,22 @@ app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
                 end_time AS "endTime",
                 duration_mins AS "durationMins"
             `,
+            // [
+            //     status,
+            //     ownerName,
+            //     paymentStatus,
+            //     startedAt,
+            //     endTime,
+            //     id
+            // ]
             [
                 status,
                 ownerName,
                 paymentStatus,
                 startedAt,
                 endTime,
+                fee ?? null,
+                durationMins ?? null,
                 id
             ]
         );
