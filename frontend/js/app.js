@@ -4,7 +4,7 @@ const appId = typeof __app_id !== 'undefined' ? __app_id : 'yurt-camasirhane-v1'
 
 // Sabit Kullanım Ücreti (Kurutma dahil hep 20 TL)
 const FIXED_FEE = 20;
-const STORAGE_KEY = 'yurt_camasirhane_saved_state_v1';
+
 
 // Varsayılan Makine Listesi (Başlangıçta tüm makineler BOŞ)
 const DEFAULT_MACHINES = [
@@ -1255,13 +1255,29 @@ window.handleAdminLogin = async function(e) {
     }
 };
 
-window.logoutAdmin = function() {
-    isAdmin = false;
-    renderAdminButtons();
-    renderMachines();
-    loadDebtsFromBackend();
-    renderUnpaidList();
-    showToast("Yönetici oturumu kapatıldı.");
+window.logoutAdmin = async function() {
+    try {
+        const response = await fetch("/api/admin/logout", {
+            method: "POST"
+        });
+
+        if (!response.ok) {
+            throw new Error("Admin logout failed");
+        }
+
+        isAdmin = false;
+
+        renderAdminButtons();
+        renderMachines();
+        await loadDebtsFromBackend();
+        renderUnpaidList();
+
+        showToast("Yönetici oturumu kapatıldı.");
+
+    } catch (error) {
+        console.error("Logout error:", error);
+        showToast("Çıkış yapılamadı. Tekrar deneyin.", "error");
+    }
 };
 
 // Manuel Borç Ekleme Modalı İşlemleri

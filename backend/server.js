@@ -76,6 +76,26 @@ app.post("/api/admin/login", (req, res) => {
     });
 });
 
+// Admin logout
+app.post("/api/admin/logout", (req, res) => {
+    req.session.destroy((error) => {
+        if (error) {
+            console.error("Session destroy error:", error);
+
+            return res.status(500).json({
+                error: "Could not log out"
+            });
+        }
+
+        res.clearCookie("connect.sid");
+
+        res.json({
+            success: true,
+            message: "Admin logout successful"
+        });
+    });
+});
+
 
 // Check whether an admin session is active
 app.get("/api/admin/status", (req, res) => {
@@ -212,7 +232,7 @@ app.get("/", (req, res) => {
     res.sendFile(path.join(frontendPath, "index.html"));
 });
 
-app.use(express.static(frontendPath));
+
 
 // Serve the frontend website
 app.use(express.static(frontendPath));
@@ -400,7 +420,12 @@ app.patch("/api/debts/:id", requireAdmin, async (req, res) => {
     }
 });
 
-// Start the local server
-app.listen(PORT, "127.0.0.1", () => {
-    console.log(`Server running at http://localhost:${PORT}`);
+// // Start the local server
+// app.listen(PORT, "127.0.0.1", () => {
+//     console.log(`Server running at http://localhost:${PORT}`);
+// });
+
+// Start the server
+app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on port ${PORT}`);
 });
