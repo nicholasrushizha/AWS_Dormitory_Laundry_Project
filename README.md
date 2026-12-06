@@ -153,6 +153,37 @@ Stores unpaid laundry usage records.
 ### user_sessions
 
 Stores administrator session information using PostgreSQL-backed session storage.
+
+### Database Setup Files
+
+The project includes two SQL files to make database initialization easier:
+
+**1. schema.sql**
+
+Located in `backend/database/schema.sql`.
+
+Creates the database tables and their columns:
+
+- `machines` — stores washing machines and dryers.
+- `debts` — stores unpaid student debts.
+
+**2. seed.sql**
+
+Located in `backend/database/seed.sql`.
+
+Inserts the initial seven machines into the database.
+
+### Database Initialization Order
+
+When setting up the project with a fresh PostgreSQL database:
+
+1. Create an empty database named `laundry_db`.
+2. Open the database in pgAdmin.
+3. Open the Query Tool and execute `schema.sql`.
+4. Execute `seed.sql` to insert the initial machine records.
+
+Run `seed.sql` only once for each fresh database to avoid duplicate machine records.
+
 ## REST API Documentation
 
 The backend exposes REST API endpoints through Express.js. The frontend communicates with these endpoints using HTTP requests.
@@ -496,5 +527,9 @@ Cloud deployment and production configuration are planned as a separate stage of
 - [ ] AWS deployment
 
 ## License
+
+This project is licensed under the MIT License.
+
+See the [LICENSE](LICENSE) file for details.
 
 This project is developed as a personal full-stack development portfolio project.
