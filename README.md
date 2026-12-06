@@ -481,6 +481,20 @@ The application currently runs locally on a Windows development environment.
 
 Cloud deployment and production configuration are planned as a separate stage of the project.
 
+## Project Roadmap
+
+- [x] Frontend interface
+- [x] Node.js and Express backend
+- [x] PostgreSQL database integration
+- [x] Machine management
+- [x] Debt management
+- [x] Administrator authentication
+- [x] Persistent database sessions
+- [x] API documentation
+- [x] Project screenshots
+- [ ] Production security review
+- [ ] AWS deployment
+
 ## License
 
 This project is developed as a personal full-stack development portfolio project.
