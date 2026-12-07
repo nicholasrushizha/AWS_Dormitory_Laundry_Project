@@ -120,13 +120,7 @@ function requireAdmin(req, res, next) {
 app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
     try {
         const { id } = req.params;
-        // const {
-        //     status,
-        //     ownerName,
-        //     paymentStatus,
-        //     startedAt,
-        //     endTime
-        // } = req.body;
+        
         const {
             status,
             ownerName,
@@ -139,29 +133,7 @@ app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
 
         const result = await pool.query(
            
-                                // UPDATE machines
-                                // SET
-                                //     status = $1,
-                                //     owner_name = $2,
-                                //     payment_status = $3,
-                                //     started_at = $4,
-                                //     end_time = $5
-                                // WHERE id = $6
-                                // RETURNING
-                                //     id,
-                                //     name,
-                                //     type,
-                                //     number,
-                                //     status,
-                                //     owner_name AS "ownerName",
-                                //     payment_status AS "paymentStatus",
-                                //     fee,
-                                //     started_at AS "startedAt",
-                                //     end_time AS "endTime",
-            
-                            //     duration_mins AS "durationMins"
-           
-
+                            
              `
             UPDATE machines
             SET
@@ -186,14 +158,7 @@ app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
                 end_time AS "endTime",
                 duration_mins AS "durationMins"
             `,
-            // [
-            //     status,
-            //     ownerName,
-            //     paymentStatus,
-            //     startedAt,
-            //     endTime,
-            //     id
-            // ]
+            
             [
                 status,
                 ownerName,
@@ -224,10 +189,7 @@ app.patch("/api/machines/:id", requireAdmin, async (req, res) => {
 });
 
 
-// Serve the frontend website
-// app.get("/", (req, res) => {
-//     res.sendFile(path.join(frontendPath, "index.html"));
-// });
+
 app.get("/", (req, res) => {
     res.sendFile(path.join(frontendPath, "index.html"));
 });
