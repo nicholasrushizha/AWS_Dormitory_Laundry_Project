@@ -226,10 +226,16 @@ window.openOccupyModal = function(machineId, mode = 'create', preselectedDuratio
     const durationSection = document.getElementById('occupy-duration-section');
     const durationValInput = document.getElementById('occupy-duration-value');
     const submitBtn = document.getElementById('occupy-submit-btn');
+    const paidBtn = document.getElementById('pay-btn-paid');
+    const unpaidBtn = document.getElementById('pay-btn-unpaid');
 
     idInput.value = machine.id;
     modeInput.value = mode;
     subtitleEl.textContent = machine.name;
+
+    // Reset payment buttons to visible every time the modal opens
+    paidBtn.style.display = '';
+    unpaidBtn.style.display = '';
 
     if (mode === 'edit') {
         titleEl.textContent = 'Bilgileri ve Ödemeyi Düzenle';
@@ -238,7 +244,20 @@ window.openOccupyModal = function(machineId, mode = 'create', preselectedDuratio
         durationSection.classList.add('hidden');
         submitBtn.textContent = 'Değişiklikleri Kaydet';
         submitBtn.className = 'flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition';
-    } else {
+    } else if (subtitleEl.textContent == 'Dryer 1' || subtitleEl.textContent == 'Dryer 2' || subtitleEl.textContent == 'Dryer 3') {
+        titleEl.textContent = 'Makineyi Dolu İşaretle';
+        ownerInput.value = '';
+        selectPaymentStatus('paid');
+        paidBtn.style.display = 'none';
+        unpaidBtn.style.display = 'none';
+        durationSection.classList.remove('hidden');
+        submitBtn.textContent = 'Dolu İşaretle';
+        submitBtn.className = 'flex-1 py-3 px-4 rounded-xl font-semibold text-sm text-white bg-rose-600 hover:bg-rose-700 shadow-md shadow-rose-200 transition';
+
+        const defaultDur = preselectedDuration || (machine.type === 'washer' ? 45 : 60);
+        durationValInput.value = defaultDur;
+        renderDurationOptions(defaultDur);
+    }else {
         titleEl.textContent = 'Makineyi Dolu İşaretle';
         ownerInput.value = '';
         selectPaymentStatus('paid');
